@@ -1,10 +1,112 @@
 # Linked data verification report
 
-Latest review: checkpoint 15, 2026-11-16. Current changes follow checkpoint 14,
-committed by the owner as `c46e9cf`, and are ready for owner review. Earlier
+Latest review: checkpoint 16, 2026-11-16. Current changes follow checkpoint 15,
+committed by the owner as `895d4ca`, and are ready for owner review. Earlier
 reports below retain their results and test counts at those checkpoints.
 
+## Checkpoint 16 conservative sentence segmentation
+
+The new [segmentation module](../oxie_linked_data/segmentation.py) partitions one
+projected container into immutable sentence candidates. Its explicit profile is
+`controlled-reference-periods-v1`: an external ASCII period must immediately
+follow an entity reference, with whitespace or end-of-input afterward. The
+127-line implementation uses only the standard library and existing core types.
+
+Each `SentenceSegment` retains its text/reference parts and a half-open range
+of `InlinePosition(part, offset)` coordinates into the supplied projection.
+Text offsets count Python characters; references remain atomic. These are not
+Markdown source positions. Inter-sentence whitespace stays with the next
+candidate, trailing whitespace with the last. No character or reference is
+discarded, normalized, or reconstructed from display labels.
+
+The function builds and validates the whole result before returning. Protected
+nodes, unsafe reference labels, structural separators, unsupported punctuation,
+ambiguous word-period boundaries, and incomplete tails raise `SegmentationError`;
+no valid prefix is returned. Grammar and predicate selection remain separate:
+negation and leading qualifiers survive unchanged for the matcher to reject.
+
+Unicode documents why periods are ambiguous between sentence endings,
+abbreviations, and numbers. This checkpoint defines a restricted authoring
+profile and does not implement or claim conformance to the default Unicode
+sentence algorithm. See [UAX #29](https://www.unicode.org/reports/tr29/#Sentence_Boundaries).
+
+### Verification results
+
+| Check | Result |
+|---|---|
+| Previous repository suite | 589 tests |
+| New segmentation tests | 47 tests pass |
+| Complete current-environment suite | 636 tests pass |
+| Complete older-environment suite | 636 tests pass |
+| Selected fault-injection checks | All 9 faults detected in temporary copies |
+| Isolated segmentation | Pass without Oxie, Markdown, YAML, or RDF libraries |
+| New Python files | Python 3.9 grammar and whitespace checks pass |
+| Existing library/generator source and dependency bounds | Unchanged |
+
+Both runtime environments use Python 3.12.14 and PyYAML 6.0.3. The current
+combination is Markdown 3.10.3, PyMdown 11.0.1, and Pygments 2.20.0; the older
+combination is Markdown 3.6, PyMdown 10.0, and Pygments 2.17.0. Python 3.9 was
+checked for syntax only. Other dependency combinations were not tested.
+
+The [47 tests](../tests/test_linked_data_segmentation.py) comprise 11 acceptance,
+6 range/snapshot, 14 refusal, 7 matcher-boundary, and 9 Markdown-integration
+tests. Range tests independently reconstruct every candidate from its input
+coordinates, checking full coverage without overlaps or omissions. Every single
+text cut in a representative fixture and 100 deterministic randomized chunkings
+preserve the same characters and reference objects.
+
+Integration tests start with real Markdown under minimal and default profiles,
+produce two distinct location triples from one paragraph, preserve quote context,
+keep role assignments separate across paragraphs/sentences, and verify that
+escaped references and unsupported phrases do not acquire assertions. Other
+tests cover Unicode text, soft wraps, CRLF split across chunks, periods in IRIs,
+provenance ordinals, immutable records, and repeatability after errors.
+
+Nine deliberate faults caused targeted assertion failures: splitting ordinary
+word periods, accepting missing separators, ignoring label punctuation,
+discarding protected nodes, returning after an incomplete tail, shifting a
+reported boundary, stripping whitespace, folding structural separators, and
+ending a candidate at a predicate reference. These selected checks are not
+exhaustive mutation or branch coverage.
+
+### Run these checks
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_segmentation.py' -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+Expected results: 47 tests and 636 tests respectively, both ending in `OK`.
+The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
+suite. Final full-suite logs are `/tmp/oxie-step16-tests.log` and
+`/tmp/oxie-step16-minimum-tests.log`. Fault-check evidence is in
+`/tmp/oxie-step16-mutations.log`; its temporary script is
+`/tmp/oxie-step16-mutations.py`.
+
+### Scope and next step
+
+This is a boundary profile, not proof of grammatical completeness or truth.
+Every candidate still needs the existing matcher, its explicit activation mode,
+language, relation registry, and original container context. Hosts must assign
+document-wide assertion ordinals separately from projection ranges.
+
+Ordinary word-ending prose such as `Hello.`, abbreviations, decimals, quotations,
+and protected content in the same paragraph prevent segmentation of that whole
+container. A marked boundary failure must remain an error; a future document
+analyzer may preserve unmarked prose/mentions with an authoring diagnostic.
+Segmentation raises today; it does not implement that document-level policy.
+
+The [runnable example](LINKED_DATA_IMPLEMENTATION.md#checkpoint-16-conservative-sentence-segmentation)
+composes projection, segmentation, and matching. Compiler activation, broader
+mixed-prose segmentation, original-file mapping, RDFa annotations/output, graph
+export, and site integration remain pending. Existing generator tests pass;
+generator behavior is unchanged, so the real-consumer build comparison is not
+triggered. Next is statement-analysis orchestration with explicit error and
+diagnostic handling, before any rendering or site activation.
+
 ## Checkpoint 15 Markdown sentence inputs
+
+Historical verification for the implementation committed as `895d4ca`.
 
 The new [projection adapter](../oxie_linked_data/python_markdown_sentences.py)
 turns original Markdown body text into immutable `SentenceContainer` records.
@@ -78,14 +180,15 @@ exhaustive mutation or branch coverage.
 Existing generator tests pass. Generator behavior is unchanged, so this
 checkpoint does not trigger the real-consumer old/new build comparison.
 
-### Run these checks
+### Checkpoint 15 reproduction commands
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_markdown_sentences.py' -v
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Expected results: 59 tests and 589 tests respectively, both ending in `OK`.
+At checkpoint 15 these ran 59 tests and 589 tests respectively, both ending in
+`OK`. See the current checkpoint above for the updated full-suite count.
 The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
 suite. Final logs: `/tmp/oxie-step15-focused.log`, `/tmp/oxie-step15-tests.log`,
 `/tmp/oxie-step15-minimum-tests.log`, and `/tmp/oxie-step15-mutations.log`.
