@@ -1,10 +1,110 @@
 # Linked data verification report
 
-Latest review: checkpoint 17, 2026-11-16. Current changes follow checkpoint 16,
-committed by the owner as `f206fb1`, and are ready for owner review. Earlier
+Latest review: checkpoint 18, 2026-11-16. Current changes follow checkpoint 17,
+committed by the owner as `dfdda3b`, and are ready for owner review. Earlier
 reports below retain their results and test counts at those checkpoints.
 
+## Checkpoint 18 controlled sentence display labels
+
+The new [sentence label module](../oxie_linked_data/sentence_labels.py) selects
+plain display text for a known bare entity slot. Its 81-line implementation
+uses existing core types and the standard library. `select_sentence_label`
+takes an already expanded IRI, original compact spelling, completed catalogue,
+and optional document/workspace languages. The host remains responsible for
+their namespace correspondence and the reference's bare origin.
+
+The existing catalogue chooses a label first; the selector then checks it
+against the controlled entity-text alphabet. A missing label keeps the ID
+without a diagnostic. Ambiguous or unsupported choices keep the exact authored
+ID with a diagnostic. There is no fallback to a weaker label or another language
+after a choice fails the display check. `SentenceLabel.selection` retains the
+original choice, rejected text where applicable, ambiguity flag, and declaration
+sources. The result also retains the IRI, original spelling, and profile version
+`controlled-entity-labels-v1`.
+
+### Verification results
+
+| Check | Result |
+|---|---|
+| Previous repository suite | 685 tests |
+| New sentence-label tests | 41 tests pass |
+| Complete current-environment suite | 726 tests pass |
+| Complete older-environment suite | 726 tests pass |
+| Selected fault-injection checks | All 8 faults detected in temporary copies |
+| Isolated selector operation | Pass without Oxie or third-party packages |
+| New Python files | Python 3.9 grammar and whitespace checks pass |
+| Documented checkpoint 18 example | Executes successfully |
+| Existing library/generator source and dependency bounds | Unchanged |
+
+Both runtime environments use Python 3.12.14 and PyYAML 6.0.3. The current
+combination is Markdown 3.10.3, PyMdown 11.0.1, and Pygments 2.20.0; the older
+combination is Markdown 3.6, PyMdown 10.0, and Pygments 2.17.0. Python 3.9 was
+checked for syntax only. Other dependency combinations were not tested.
+
+The [41 tests](../tests/test_linked_data_sentence_labels.py) comprise 14
+selection-policy, 11 display-profile, 7 input/isolation, and 9 integration tests.
+Selection tests cover priority, document/workspace/neutral language order,
+ambiguity, aliases, exact IRI identity, duplicate sources, and refusal to try a
+lower tier after an unsupported choice. Profile matrices cover Unicode names,
+combining marks, numbers, permitted punctuation, soft wraps, blank lines,
+structural separators, controls, format characters, abbreviations, decimals,
+emoji, and markup-like text. Accepted text retains whitespace and Unicode
+spelling exactly. Returned records are frozen.
+
+Integration tests use real workspace/document YAML and Markdown label collection.
+Later titles and authored links can name earlier bare references; catalogue
+rebuilds reflect additions, renames, unsupported replacements, and removal.
+Namespace rebinding selects the correct entity's labels. Original assertion
+IRIs, predicate phrases, source text, and declaration provenance remain intact
+when display choices change. A suitable shared label cannot repair unsupported
+authored link text to make a sentence assertable. Existing general-reference
+rendering continues to accept broader display labels and preserve authored links.
+
+Eight deliberate faults caused targeted assertion failures: accepting unsupported
+punctuation, stripping whitespace, normalizing IRI identity, reversing language
+precedence, losing ambiguity diagnostics, accepting invalid fallback tokens,
+discarding the rejected choice, and replacing compact fallback text with the
+expanded IRI. These selected checks are not exhaustive mutation or branch coverage.
+
+### Run these checks
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_sentence_labels.py' -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+Expected results: 41 tests and 726 tests respectively, both ending in `OK`.
+The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
+suite. Logs: `/tmp/oxie-step18-focused.log`, `/tmp/oxie-step18-tests.log`,
+`/tmp/oxie-step18-minimum-tests.log`, and `/tmp/oxie-step18-mutations.log`.
+The disposable fault-check script is `/tmp/oxie-step18-mutations.py`.
+
+### Scope and next step
+
+The [runnable example](LINKED_DATA_IMPLEMENTATION.md#checkpoint-18-controlled-sentence-display-labels)
+shows safe and unsupported shared labels alongside an unchanged assertion.
+The profile checks supported characters and structural boundaries; it does not
+prove noun-phrase grammar, semantic accuracy, or HTML safety. A phrase-looking
+label such as `Felix is not in :shed` can pass this alphabet check. It remains
+opaque display text: never reparse it, recursively resolve it, or feed it back
+into triple matching. Eventual output requires context-appropriate escaping.
+
+This checkpoint does not automatically replace projection text. Inspection
+confirmed that `:felix` and `[:felix](:felix)` currently project to indistinguishable
+entity text. Inferring origin from that text would overwrite authored wording.
+Next, retain reference kind and original spelling through projection, then apply
+selection only to bare entity slots. Authored links and predicate wording must
+keep their original nodes. The host will also need to attach occurrence-specific
+positions to display diagnostics.
+
+Statement rendering, RDFa output, graph export, and site activation remain
+pending. Existing reference renderers and the analyzer are unchanged. Generator
+behavior is unchanged, so the real-consumer old/new build comparison is not
+triggered. No commit was made; this checkpoint is ready for owner review.
+
 ## Checkpoint 17 document statement analysis
+
+Historical verification for the implementation committed as `dfdda3b`.
 
 The new [analysis module](../oxie_linked_data/analysis.py) composes metadata
 resolution, original-body projection, segmentation, and complete-sentence
@@ -84,14 +184,15 @@ segmentation in marked-only mode, wrong container provenance, shared nested
 settings, and suppressed used ambiguity. These checks ran in disposable copies;
 they are not exhaustive mutation or branch coverage.
 
-### Run these checks
+### Checkpoint 17 reproduction commands
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_analysis.py' -v
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Expected results: 49 tests and 685 tests respectively, both ending in `OK`.
+At checkpoint 17 these ran 49 tests and 685 tests respectively, both ending in
+`OK`. See the current checkpoint above for the updated full-suite count.
 The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
 suite. Logs: `/tmp/oxie-step17-focused.log`, `/tmp/oxie-step17-tests.log`,
 `/tmp/oxie-step17-minimum-tests.log`, and `/tmp/oxie-step17-mutations.log`.
