@@ -1,10 +1,114 @@
 # Linked data verification report
 
-Latest review: checkpoint 13, 2026-11-16. Current changes follow checkpoint 12,
-committed by the owner as `6cd44ba`, and are ready for owner review. Earlier
+Latest review: checkpoint 14, 2026-11-16. Current changes follow checkpoint 13,
+committed by the owner as `a30d5f5`, and are ready for owner review. Earlier
 reports below retain their results and test counts at those checkpoints.
 
+## Checkpoint 14 controlled sentence matching
+
+The new [sentence module](../oxie_linked_data/sentences.py) matches complete
+inline sequences against the two controlled forms. It accepts plain text,
+resolved `SentenceReference` records, and explicit `UnsupportedInline` barriers.
+It produces an `AssertionOccurrence` only after checking the entire shape,
+activation mode, language, container context, entity text, and relation mapping.
+The 180-line module uses the standard library and existing linked-data models.
+
+Unmarked matching requires `registered_phrases` mode. Marked predicates work in
+either active mode and must use wording registered for their selected property.
+An otherwise valid unmarked sentence with an ambiguous mapping raises an error
+containing every conflicting predicate and declaration source. Unsupported
+unmarked shapes with at least two references receive a diagnostic and no
+assertion. Invalid marked candidates raise a source/ordinal `SentenceError`.
+
+Whole-sequence matching cannot discard a prefix, qualifier, extra clause, or
+second sentence. Blank lines and structural separators are rejected instead of
+folded into spaces. Protected nodes block matching. Only paragraph and list-item
+contexts are eligible: quotes, headings, tables, code, and raw HTML do not
+automatically assert. A marker in those contexts raises an error.
+
+### Verification results
+
+| Check | Result |
+|---|---|
+| Previous repository suite | 483 tests |
+| New sentence tests | 47 tests pass |
+| Complete current-environment suite | 530 tests pass |
+| Complete older-environment suite | 530 tests pass |
+| Selected fault-injection checks | All 10 faults detected in temporary copies |
+| Isolated sentence matching | Pass without Oxie, Markdown, YAML, or an RDF library |
+| New Python files | Python 3.9 grammar and whitespace checks pass |
+| Existing library/generator source and dependency bounds | Unchanged |
+
+Both runtime environments use Python 3.12.14 and PyYAML 6.0.3. The current
+combination is Markdown 3.10.3, PyMdown 11.0.1, and Pygments 2.20.0; the older
+combination is Markdown 3.6, PyMdown 10.0, and Pygments 2.17.0. Python 3.9 was
+checked for syntax only. No claim covers every dependency combination.
+
+The [47 tests](../tests/test_linked_data_sentences.py) comprise 11 acceptance,
+14 rejection, 12 activation/rule, 9 input-boundary, and 1 metadata-integration
+tests. Matrices cover bare/labelled/mixed slots, both affirmative frames, soft
+wraps, punctuation, multiple sentences, negation, modality, qualifiers, role
+counts, protected nodes at every position, ambiguous mappings, rule overrides,
+inherited namespace identity, container exclusions, and repeated provenance.
+The first run caught incorrect nesting in the new YAML fixture; the fixture
+was corrected to use the existing workspace `sentence_triples.relations` schema.
+
+The selected fault checks independently detected all of these changes:
+
+- Dropping a leading qualifier.
+- Accepting a question or exclamation as the supported declaration.
+- Enabling unmarked phrase matching in marked-only mode.
+- Asserting quoted prose.
+- Ignoring boundaries inside entity labels.
+- Ignoring the explicitly selected predicate.
+- Silencing a used ambiguous mapping.
+- Removing negation before phrase lookup.
+- Dropping protected inline nodes.
+- Folding structural separators into ordinary whitespace.
+
+Each fault caused an assertion failure in its targeted test. These are selected
+checks, not exhaustive mutation or branch coverage. Existing generator tests
+pass; generator behavior is unchanged, so the real-consumer build comparison
+is not triggered by this checkpoint.
+
+### Run these checks
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_sentences.py' -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+Expected results: 47 tests and 530 tests respectively, both ending in `OK`.
+The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
+suite. Logs: `/tmp/oxie-step14-focused.log`, `/tmp/oxie-step14-tests.log`,
+`/tmp/oxie-step14-minimum-tests.log`, and `/tmp/oxie-step14-mutations.log`.
+The temporary fault-check script is `/tmp/oxie-step14-mutations.py`.
+
+### Scope and remaining work
+
+This is an adapter-independent matcher, not a Markdown parser or sentence
+segmenter. It trusts the caller to provide the complete candidate, correct
+container ancestry, and every protected node. Hard line breaks and unsupported
+markup must remain barriers; `.ordinary` links cannot become entity slots.
+Nested list content inside a quote must retain the quote exclusion. It cannot
+detect content a caller omitted before invoking it.
+
+Entity text currently permits Unicode letters, marks, numbers, soft whitespace,
+underscores, hyphens, colons, and straight/right-curly apostrophes. Periods,
+abbreviations, decimal points, emoji, and other punctuation remain unsupported
+inside slots. This conservative rule does not prove a label is a noun phrase.
+References use authored link text or bare spelling, never generated catalogue
+labels; safe automatic display substitution remains a later rendering step.
+
+The reference compiler still rejects sentence modes, and existing Markdown
+adapters still reject `.predicate` markers. No RDFa rendering, RDFa sentence
+attribute validation, paragraph segmentation, original-file source mapping,
+RDF export, or site activation is enabled here. The next checkpoint should
+project Markdown into these inputs while preserving all relevant structure.
+
 ## Checkpoint 13 explicit IRI statements
+
+Historical verification for the implementation committed as `a30d5f5`.
 
 The new [statement module](../oxie_linked_data/statements.py) adds immutable
 `IriTriple` and `AssertionOccurrence` records, plus `resolve_iri_triple` and
@@ -72,14 +176,15 @@ This is selected fault testing, not exhaustive mutation or branch coverage.
 The unchanged generator suite passed; no generator behavior was modified, so
 the real-consumer old/new build comparison is not triggered by this checkpoint.
 
-### Run these checks
+### Checkpoint 13 reproduction commands
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_statements.py' -v
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Expected results: 38 tests and 483 tests respectively, both ending in `OK`.
+At checkpoint 13 these ran 38 tests and 483 tests respectively, both ending in
+`OK`. See the current checkpoint above for the updated full-suite count.
 The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
 suite. Session logs are `/tmp/oxie-step13-tests.log`,
 `/tmp/oxie-step13-minimum-tests.log`, and `/tmp/oxie-step13-mutations.log`.
