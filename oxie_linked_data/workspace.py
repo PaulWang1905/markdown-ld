@@ -1,5 +1,6 @@
 '''Load namespace, label, and relation declarations from an explicit YAML snapshot.'''
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
@@ -52,17 +53,18 @@ class Workspace:
 class _Reader:
     '''Inspect YAML nodes before duplicate keys or source marks can be lost.'''
 
-    def __init__(self, source):
+    def __init__(self, source, error_type=WorkspaceError):
         self.source = source
+        self.error_type = error_type
 
     def location(self, node):
         return f'{self.source}:{node.start_mark.line + 1}:{node.start_mark.column + 1}'
 
     def fail(self, node, field, message):
         mark = node.start_mark if node is not None else None
-        raise WorkspaceError(message, self.source,
-                             mark.line + 1 if mark else 1,
-                             mark.column + 1 if mark else 1, field)
+        raise self.error_type(message, self.source,
+                              mark.line + 1 if mark else 1,
+                              mark.column + 1 if mark else 1, field)
 
     def string(self, node, field, allow_empty=False):
         if node.id != 'scalar' or node.tag != _YAML + 'str':
@@ -97,25 +99,50 @@ class _Reader:
         return value.lower()
 
 
-def _read_terms(reader, node, namespaces):
+def _read_version(reader, fields, root, loader, field='version'):
+    version = fields.get('version')
+    if version is None or version.id != 'scalar' or version.tag != _YAML + 'int':
+        reader.fail(version or root, field, 'expected integer version 1')
+    try:
+        version_number = loader.construct_object(version)
+    except (ValueError, IndexError):
+        reader.fail(version, field, 'expected integer version 1')
+    if version_number != 1:
+        reader.fail(version, field, f'unsupported version {version_number!r}')
+
+
+def _read_prefixes(reader, node, field='prefixes'):
+    bindings = {}
+    for key, value in reader.mapping(node, field):
+        entry_field = f'{field}[{key.value!r}]'
+        binding = reader.string(value, entry_field)
+        try:
+            NamespaceMap({key.value: binding})
+        except NamespaceError as error:
+            reader.fail(key, entry_field, str(error))
+        bindings[key.value] = binding
+    return bindings
+
+
+def _read_terms(reader, node, namespaces, field='terms'):
     terms = []
     seen_iris = {}
-    for key, value in reader.mapping(node, 'terms'):
-        field = f'terms[{key.value!r}]'
+    for key, value in reader.mapping(node, field):
+        entry_field = f'{field}[{key.value!r}]'
         try:
             iri = namespaces.expand(key.value)
         except NamespaceError as error:
-            reader.fail(key, field, str(error))
+            reader.fail(key, entry_field, str(error))
         if iri in seen_iris:
-            reader.fail(key, field, f'duplicate resource {iri!r}; first at {seen_iris[iri]}')
+            reader.fail(key, entry_field, f'duplicate resource {iri!r}; first at {seen_iris[iri]}')
         seen_iris[iri] = reader.location(key)
-        term = reader.fields(value, field, ('labels',))
+        term = reader.fields(value, entry_field, ('labels',))
         labels = []
         seen_languages = {}
-        label_entries = (reader.mapping(term['labels'], field + '.labels')
+        label_entries = (reader.mapping(term['labels'], entry_field + '.labels')
                          if 'labels' in term else ())
         for label_key, label_value in label_entries:
-            label_field = f'{field}.labels[{label_key.value!r}]'
+            label_field = f'{entry_field}.labels[{label_key.value!r}]'
             tag = reader.language(label_key, label_field)
             if tag in seen_languages:
                 reader.fail(label_key, label_field,
@@ -128,15 +155,10 @@ def _read_terms(reader, node, namespaces):
     return tuple(terms)
 
 
-def _read_relations(reader, node, namespaces, language):
-    field = 'sentence_triples'
-    settings = reader.fields(node, field, ('relations',))
-    if 'relations' not in settings:
-        return ()
-    field += '.relations'
+def _read_relations(reader, node, namespaces, language, field='sentence_triples.relations'):
     definitions = []
     seen_iris = {}
-    for key, value in reader.mapping(settings['relations'], field):
+    for key, value in reader.mapping(node, field):
         entry_field = f'{field}[{key.value!r}]'
         try:
             iri = namespaces.expand(key.value)
@@ -159,13 +181,9 @@ def _read_relations(reader, node, namespaces, language):
     return tuple(definitions)
 
 
-def load_workspace(text: str, *, source: str) -> Workspace:
-    '''Parse version 1 workspace declarations, without reading files or rendering.
-
-    PyYAML is imported only when this adapter is called. YAML aliases and merge
-    keys are unsupported. Relation phrases supply mappings, never an activation
-    mode. Document metadata and sentence extraction come in later checkpoints.
-    '''
+@contextmanager
+def _yaml_snapshot(text, source, error_type=WorkspaceError, field='workspace'):
+    '''Share node parsing and cleanup without constructing arbitrary YAML values.'''
     if not isinstance(text, str):
         raise TypeError('text must be a string snapshot')
     if not isinstance(source, str) or not source.strip():
@@ -173,56 +191,51 @@ def load_workspace(text: str, *, source: str) -> Workspace:
 
     import yaml
 
-    class WorkspaceLoader(yaml.SafeLoader):
+    class SnapshotLoader(yaml.SafeLoader):
         def compose_node(self, parent, index):
             if self.check_event(yaml.AliasEvent):
                 mark = self.peek_event().start_mark
-                raise WorkspaceError('YAML aliases are unsupported', source,
-                                     mark.line + 1, mark.column + 1)
+                raise error_type('YAML aliases are unsupported', source,
+                                 mark.line + 1, mark.column + 1, field)
             return super().compose_node(parent, index)
 
-    reader = _Reader(source)
+    reader = _Reader(source, error_type)
     loader = None
     try:
-        loader = WorkspaceLoader(text)
+        loader = SnapshotLoader(text)
         root = loader.get_single_node()
-        fields = reader.fields(root, 'workspace',
-                               ('version', 'language', 'prefixes', 'terms', 'sentence_triples'))
-        version = fields.get('version')
-        if version is None or version.id != 'scalar' or version.tag != _YAML + 'int':
-            reader.fail(version or root, 'version', 'expected integer version 1')
-        try:
-            version_number = loader.construct_object(version)
-        except (ValueError, IndexError):
-            reader.fail(version, 'version', 'expected integer version 1')
-        if version_number != 1:
-            reader.fail(version, 'version', f'unsupported version {version_number!r}')
-
-        language = (reader.language(fields['language'], 'language')
-                    if 'language' in fields else None)
-        bindings = {}
-        if 'prefixes' in fields:
-            for key, value in reader.mapping(fields['prefixes'], 'prefixes'):
-                field = f'prefixes[{key.value!r}]'
-                binding = reader.string(value, field)
-                try:
-                    NamespaceMap({key.value: binding})
-                except NamespaceError as error:
-                    reader.fail(key, field, str(error))
-                bindings[key.value] = binding
-        namespaces = NamespaceMap(bindings)
-
-        terms = (_read_terms(reader, fields['terms'], namespaces) if 'terms' in fields else ())
-        relations = (_read_relations(reader, fields['sentence_triples'], namespaces, language)
-                     if 'sentence_triples' in fields else ())
-        return Workspace(namespaces, language, terms, relations)
+        yield reader, root, loader
     except yaml.YAMLError as error:
         mark = getattr(error, 'problem_mark', None)
         position = getattr(error, 'position', 0)
         line = mark.line + 1 if mark else text.count('\n', 0, position) + 1
         column = mark.column + 1 if mark else position - text.rfind('\n', 0, position)
-        raise WorkspaceError(getattr(error, 'problem', None) or str(error), source,
-                             line, column) from error
+        raise error_type(getattr(error, 'problem', None) or str(error), source,
+                         line, column, field) from error
     finally:
         if loader is not None:
             loader.dispose()
+
+
+def load_workspace(text: str, *, source: str) -> Workspace:
+    '''Parse version 1 workspace declarations, without reading files or rendering.
+
+    PyYAML is imported only when this adapter is called. YAML aliases and merge
+    keys are unsupported. Relation phrases supply mappings, never an activation
+    mode. Sentence extraction comes in later checkpoints.
+    '''
+    with _yaml_snapshot(text, source) as (reader, root, loader):
+        fields = reader.fields(root, 'workspace',
+                               ('version', 'language', 'prefixes', 'terms', 'sentence_triples'))
+        _read_version(reader, fields, root, loader)
+        language = (reader.language(fields['language'], 'language')
+                    if 'language' in fields else None)
+        bindings = (_read_prefixes(reader, fields['prefixes']) if 'prefixes' in fields else {})
+        namespaces = NamespaceMap(bindings)
+        terms = (_read_terms(reader, fields['terms'], namespaces) if 'terms' in fields else ())
+        relations = ()
+        if 'sentence_triples' in fields:
+            settings = reader.fields(fields['sentence_triples'], 'sentence_triples', ('relations',))
+            if 'relations' in settings:
+                relations = _read_relations(reader, settings['relations'], namespaces, language)
+        return Workspace(namespaces, language, terms, relations)
