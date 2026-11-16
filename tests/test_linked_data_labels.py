@@ -138,6 +138,7 @@ from oxie_linked_data import LabelCatalog, NamespaceMap, RelationDefinition, Rel
 from oxie_linked_data.workspace import load_workspace
 from oxie_linked_data.metadata import DocumentMetadata, load_document_metadata
 from oxie_linked_data.collection import collect_labels
+from oxie_linked_data.compiler import DocumentInput, compile_references
 from oxie_linked_data.python_markdown import render_link_mentions, render_mentions
 from oxie_linked_data.bare import scan_bare_candidates
 from oxie_linked_data.python_markdown_bare import render_bare_mentions
@@ -147,6 +148,8 @@ assert iri == 'https://example.org/#felix'
 assert LabelCatalog().resolve(iri, ':felix').text == ':felix'
 document = DocumentMetadata('document.md', NamespaceMap(), None, None)
 assert collect_labels([document, None]).resolve(iri, ':felix').text == ':felix'
+assert DocumentInput('plain.md', ':felix').metadata is None
+assert compile_references([]).documents == ()
 rule = RelationDefinition('https://example.org/#locatedIn', 'en', ('is in',), 'workspace')
 assert RelationRegistry([rule]).resolve('is in', 'en').predicate == rule.predicate
 assert scan_bare_candidates(':felix', source='text', start=0, end=6)[0].spelling == ':felix'

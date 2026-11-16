@@ -1,4 +1,120 @@
-# Linked data checkpoint 11 verification report
+# Linked data verification report
+
+Latest review: checkpoint 12, 2026-11-16. The previous checkpoint 11 report is
+retained below as a historical record. Current changes follow commit `ec0a6cb`
+and are ready for owner review before committing.
+
+## Checkpoint 12 reference compilation
+
+The library now has a single reference-compilation entry point:
+[`compile_references`](../oxie_linked_data/compiler.py). It loads supplied YAML
+headers, learns eligible names across included documents, validates one shared
+catalogue, then renders original body snapshots. This completes orchestration
+of the implemented reference features. Sentence extraction, RDF export, source
+discovery/header splitting, and site integration remain future work.
+
+### Current verification results
+
+| Check | Result |
+|---|---|
+| Previous repository suite | 374 tests |
+| New compiler tests | 71 tests pass in both environments |
+| Complete current-environment suite | 445 tests pass |
+| Complete older-environment suite | 445 tests pass |
+| Selected fault-injection checks | All 7 faults detected in temporary package copies |
+| Independent import and empty compilation | Pass without loading Oxie, Markdown, or PyYAML |
+| Generator source, templates, dependency bounds | Unchanged |
+
+Both environments use Python 3.12.14 and PyYAML 6.0.3. The current environment
+uses Markdown 3.10.3, PyMdown 11.0.1, and Pygments 2.20.0. The older environment
+uses Markdown 3.6, PyMdown 10.0, and Pygments 2.17.0. These are two verified
+combinations, not a certification of every supported dependency permutation.
+
+The [compiler test module](../tests/test_linked_data_compiler.py) contains:
+
+- 18 ordinary-Markdown fixtures, each compared with the unmodified converter
+  under both minimal Markdown and Oxie's default profile.
+- 34 compilation tests covering forward declarations, inclusion, identity,
+  language, priority, ambiguity, immutable inputs/results, original-source
+  passes, parser isolation, configuration snapshots, and recollection.
+- 5 diagnostic tests covering deduplication, document scope, and distinct
+  learning/rendering fallback messages.
+- 14 failure tests covering duplicate sources, invalid metadata and identifiers,
+  preferred-label conflicts, unsupported modes, rejected input types, and
+  isolation after errors.
+
+### Integration finding and correction
+
+The first run exposed an interaction with the `meta` extension: a body starting
+with `unknown:cat` was consumed as a metadata header, yielding no HTML or unknown
+prefix diagnostic. The same issue affects valid first-line names such as
+`animal:felix` and prose beginning `Note: [Felix](:felix)`.
+
+Opted-in documents already provide the YAML header separately, so the compiler
+now omits the standard `meta` extension from their analysis and rendering
+profiles. Regression tests cover known/unknown prefixes, colon-leading prose,
+and all three supported standard extension spellings. Ordinary documents keep
+the requested profile unchanged, including its original metadata behavior.
+The lower-level rendering APIs retain their earlier behavior.
+
+### Batch and compatibility guarantees
+
+Only supplied, opted-in document snapshots contribute names. Ordinary documents
+receive native Markdown rendering and have no semantic mentions. Output order
+matches input order, while label choices are independent of that order. The
+metadata and body remain separate snapshots; no filesystem paths are opened.
+
+Each conversion uses fresh extension instances. Extension names are accepted;
+reusable extension objects are rejected. Nested configuration is copied before
+input consumption and before each conversion, keeping parser changes local.
+
+The compiler validates metadata and supported modes before any body analysis.
+Explicit-link and preferred-label failures occur before final rendering. Bare
+resolution can still fail during rendering; an error returns no partial batch.
+No files are published by this function. Equal link diagnostics from both passes
+coalesce, while learning and rendering fallback messages remain distinct.
+
+`compile_references` is intentionally narrower than the proposed full document
+compiler. Enabled sentence-triple modes fail explicitly. RDFa sentence annotations
+and Turtle fences are not fully validated or exported by this API. It does not
+replace the future statement compiler or host integration. Existing limits on
+raw HTML, exact source ranges, and arbitrary custom extensions still apply.
+
+### Test effectiveness
+
+Seven deliberately introduced faults were caught in isolated package copies:
+
+| Fault | Detecting test area |
+|---|---|
+| Discard learned link names | Forward references |
+| Ignore requested sentence modes | Unsupported-mode error before analysis |
+| Re-enable metadata parsing in bodies | Leading prefixed-name regression |
+| Duplicate analysis/render diagnostics | Diagnostic deduplication |
+| Accept repeated document source IDs | Duplicate-source preflight |
+| Reuse mutable settings between passes | Per-pass configuration isolation |
+| Opt ordinary documents in automatically | Opt-in and label-inclusion boundaries |
+
+These selected checks demonstrate sensitivity to those defects; they do not
+claim exhaustive mutation or branch coverage. Changed Python files passed
+Python 3.9 grammar checks; runtime tests were performed on Python 3.12 only.
+
+### Run the current checks
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_compiler.py' -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+Expected results: 71 tests and 445 tests respectively, both ending in `OK`.
+The older environment used `/tmp/oxie-step5-minimum/bin/python` with the same
+commands. Session logs are `/tmp/oxie-step12-tests.log`,
+`/tmp/oxie-step12-minimum-tests.log`, and `/tmp/oxie-step12-mutations.log`.
+
+Next is the controlled sentence-to-triple path, starting with statement records
+and strict subject/predicate/object validation. Stop for owner review and commit
+before the next implementation step.
+
+## Checkpoint 11 authored link labels
 
 2026-11-16. Review of the working changes after commit `5807f2a`, prepared for
 the owner before committing checkpoint 11.
@@ -10,7 +126,7 @@ and the distinction between mentioning entities and asserting relationships.
 The standalone library still needs document orchestration, sentence extraction,
 RDF export, and integration into the Oxie build.
 
-## Alignment with the authoring goals
+### Alignment with the authoring goals
 
 | Goal | Current evidence | Remaining work |
 |---|---|---|
@@ -24,7 +140,7 @@ The next implementation should combine the existing adapters into one document
 compilation entry point. That will establish the complete collect-before-render
 flow before sentence extraction and site activation are added.
 
-## Changes under review
+### Changes under review
 
 The new [Markdown label collector](../oxie_linked_data/python_markdown_labels.py)
 reads original body text and reuses the existing semantic-link resolver. Plain
@@ -40,7 +156,7 @@ their resolved IRI, declaration language, and parsed-link occurrence identifier.
 Ordinary links, quoted text, code, images, and unsupported rich label content
 do not become shared names. Invalid explicit semantic links still fail.
 
-## Verification results
+### Verification results
 
 | Check | Result |
 |---|---|
@@ -78,7 +194,7 @@ The [new test module](../tests/test_linked_data_link_labels.py) covers:
 - Learning from later documents; local wording; metadata priority; ambiguity;
   identity under namespace changes; renames/deletions; no generated-label learning.
 
-## Findings and corrections
+### Findings and corrections
 
 The initial matrix exposed a mismatch in the minimal Markdown profile:
 `[Felix](animal\:felix)` resolved during combined rendering but supplied no label
@@ -98,7 +214,7 @@ raw inline HTML or Markdown-enabled HTML blocks, reporting `raw_html`. Plain
 opaque HTML blocks stay inert and do not cancel eligible text elsewhere.
 Explicit metadata label declarations remain usable.
 
-## Checks that tests detect defects
+### Checks that tests detect defects
 
 These changes were injected only into disposable copies of the package:
 
@@ -117,7 +233,7 @@ The mixed image/text fixture is necessary for its fault check: an image-only
 label has no text even when the descendant exclusion is removed. These are
 eight selected checks of test effectiveness, not exhaustive mutation coverage.
 
-## Reproduce the checks
+### Reproduce the checks
 
 Run the full suite from the repository root:
 
@@ -138,7 +254,7 @@ listed above and run the same commands. This session used
 `/tmp/oxie-step11-mutations.log`; the tests and version table remain in the
 repository documentation when those temporary logs are removed.
 
-## Limits of this verification
+### Limits of this verification
 
 The two passing dependency combinations do not certify every combination allowed
 by the current broad dependency ranges. The previously documented combination of
