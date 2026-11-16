@@ -136,7 +136,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from oxie_linked_data import LabelCatalog, NamespaceMap, RelationDefinition, RelationRegistry
 from oxie_linked_data.workspace import load_workspace
-from oxie_linked_data.python_markdown import render_link_mentions
+from oxie_linked_data.python_markdown import render_link_mentions, render_mentions
 from oxie_linked_data.bare import scan_bare_candidates
 from oxie_linked_data.python_markdown_bare import render_bare_mentions
 iri = NamespaceMap({'': 'https://example.org/#'}).expand(':felix')

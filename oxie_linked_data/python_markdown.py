@@ -1,10 +1,13 @@
-'''Experimental labelled-link adapter; not a complete linked-data compiler.'''
+'''Experimental Markdown reference adapters; not a complete linked-data compiler.'''
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape, unescape
-from typing import Iterable, Mapping, Optional, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Tuple, Union
+from xml.etree.ElementTree import Element
 
+from .labels import LabelCatalog, LabelChoice
 from .namespaces import NamespaceError, NamespaceMap
+from .python_markdown_bare import BareDiagnostic, _install_bare_processors, _raw_html_diagnostic
 
 
 _SCHEME = re.compile(r'^([A-Za-z][A-Za-z0-9_.+-]*):')
@@ -43,6 +46,35 @@ class MarkdownLinks:
     html: str
     mentions: Tuple[LinkMention, ...]
     diagnostics: Tuple[LinkDiagnostic, ...]
+
+
+@dataclass(frozen=True)
+class ReferenceMention:
+    '''One semantic reference in tree order; ordinal is not an original-file range.
+
+    kind is 'bare' or 'link'. label records an automatic bare-label choice;
+    explicit link wording stays in the HTML and has no automatic label choice.
+    '''
+
+    source: str
+    ordinal: int
+    kind: str
+    spelling: str
+    iri: str
+    label: Optional[LabelChoice] = None
+
+
+@dataclass(frozen=True)
+class MarkdownReferences:
+    html: str
+    mentions: Tuple[ReferenceMention, ...]
+    diagnostics: Tuple[Union[LinkDiagnostic, BareDiagnostic], ...]
+
+
+@dataclass
+class _LinkState:
+    mentions: Dict[Element, LinkMention] = field(default_factory=dict)
+    diagnostics: List[LinkDiagnostic] = field(default_factory=list)
 
 
 def _semantic(destination, namespaces):
@@ -94,13 +126,20 @@ def render_link_mentions(text: str, namespaces: NamespaceMap, *, source: str,
         raise ValueError('source must be a nonempty string identifier')
 
     import markdown
-    from markdown.treeprocessors import Treeprocessor
 
     converter = markdown.Markdown(extensions=[*extensions, 'attr_list'],
                                   extension_configs=dict(extension_configs or {}))
+    state = _install_link_processors(converter, namespaces, source)
+    html = converter.convert(text)
+    return MarkdownLinks(html, tuple(state.mentions.values()), tuple(state.diagnostics))
+
+
+def _install_link_processors(converter, namespaces, source):
+    '''Attach one conversion's link handlers and return their state.'''
+    from markdown.treeprocessors import Treeprocessor
+
     original_destinations = {}
-    mentions = []
-    diagnostics = []
+    state = _LinkState()
 
     class CaptureDestinations(Treeprocessor):
         def run(self, root):
@@ -123,9 +162,9 @@ def render_link_mentions(text: str, namespaces: NamespaceMap, *, source: str,
                     # serialization. Escape literal ampersands first so the HTML
                     # destination decodes to the exact IRI, even if it contains '&amp;'.
                     element.set('href', escape(mention.iri, quote=False))
-                    mentions.append(mention)
+                    state.mentions[element] = mention
                 if diagnostic is not None:
-                    diagnostics.append(diagnostic)
+                    state.diagnostics.append(diagnostic)
 
     # Capture after inline parsing but before attr_list; resolve after unescaping.
     # These stages are checked below and exercised with Oxie's extension profile.
@@ -136,5 +175,67 @@ def render_link_mentions(text: str, namespaces: NamespaceMap, *, source: str,
     positions = [processors.get_index_for_name(name) for name in stages]
     if positions != sorted(positions):
         raise ValueError('unsupported Markdown tree-processor order for linked-data links')
+    return state
+
+
+def render_mentions(text: str, namespaces: NamespaceMap, *, source: str,
+                    labels: Optional[LabelCatalog] = None,
+                    language: Optional[str] = None,
+                    workspace_language: Optional[str] = None,
+                    extensions: Iterable[str] = (),
+                    extension_configs: Optional[Mapping[str, dict]] = None) -> MarkdownReferences:
+    '''Render bare and labelled references together from the same source snapshot.
+
+    Bare references use the supplied catalogue; labelled links keep their wording.
+    Inline raw HTML disables bare processing for this document, with a diagnostic,
+    while labelled links remain validated and resolved. No triples are asserted.
+    '''
+    if not isinstance(text, str):
+        raise TypeError('text must be a string snapshot')
+    if not isinstance(namespaces, NamespaceMap):
+        raise TypeError('namespaces must be a NamespaceMap')
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError('source must be a nonempty string identifier')
+    if labels is None:
+        labels = LabelCatalog()
+    if not isinstance(labels, LabelCatalog):
+        raise TypeError('labels must be a LabelCatalog')
+
+    import markdown
+    from markdown.treeprocessors import Treeprocessor
+
+    profile = tuple(extensions)
+    converter = markdown.Markdown(extensions=[*profile, 'attr_list'],
+                                  extension_configs=dict(extension_configs or {}))
+    links = _install_link_processors(converter, namespaces, source)
+    bare = _install_bare_processors(converter, namespaces, source, labels,
+                                    language, workspace_language)
+    mentions = []
+
+    class CollectReferences(Treeprocessor):
+        def run(self, root):
+            for node in root.iter():
+                if node in links.mentions:
+                    item = links.mentions[node]
+                    mentions.append(ReferenceMention(source, len(mentions) + 1, 'link',
+                                                      item.destination, item.iri))
+                elif node in bare.mentions:
+                    item = bare.mentions[node]
+                    mentions.append(ReferenceMention(source, len(mentions) + 1, 'bare',
+                                                      item.spelling, item.iri, item.label))
+
+    converter.treeprocessors.register(CollectReferences(converter), 'reference_mentions', -3)
     html = converter.convert(text)
-    return MarkdownLinks(html, tuple(mentions), tuple(diagnostics))
+    if bare.inline_html:
+        # Reparse the original snapshot with only link processing. Discard the
+        # first pass's records, diagnostics, and substitutions as one unit.
+        fallback = render_link_mentions(text, namespaces, source=source, extensions=profile,
+                                        extension_configs=extension_configs)
+        references = tuple(ReferenceMention(source, index, 'link', item.destination, item.iri)
+                           for index, item in enumerate(fallback.mentions, 1))
+        return MarkdownReferences(fallback.html, references,
+                                  (*fallback.diagnostics, _raw_html_diagnostic(source)))
+    if bare.errors:
+        raise next(iter(bare.errors.values()))
+    diagnostics = (*links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics)))
+    return MarkdownReferences(html, tuple(mentions), diagnostics)

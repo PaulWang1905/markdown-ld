@@ -1,8 +1,8 @@
 '''Experimental bare-reference rendering using public Python-Markdown hooks.'''
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape
-from typing import Iterable, Mapping, Optional, Tuple
+from typing import Dict, Iterable, Mapping, Optional, Tuple
 from xml.etree.ElementTree import Element
 
 from .bare import _OPEN, _iter_bare_candidates
@@ -49,6 +49,14 @@ class BareMarkdown:
     diagnostics: Tuple[BareDiagnostic, ...]
 
 
+@dataclass
+class _BareState:
+    mentions: Dict[Element, BareMention] = field(default_factory=dict)
+    diagnostics: Dict[Tuple[str, str], BareDiagnostic] = field(default_factory=dict)
+    errors: Dict[str, MarkdownBareError] = field(default_factory=dict)
+    inline_html: bool = False
+
+
 def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
                          labels: Optional[LabelCatalog] = None,
                          language: Optional[str] = None,
@@ -74,39 +82,57 @@ def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
         raise TypeError('labels must be a LabelCatalog')
 
     import markdown
+
+    profile = tuple(extensions)
+    converter = markdown.Markdown(extensions=[*profile, 'attr_list'],
+                                  extension_configs=dict(extension_configs or {}))
+    state = _install_bare_processors(converter, namespaces, source, labels,
+                                     language, workspace_language)
+    html = converter.convert(text)
+    if state.inline_html:
+        baseline = markdown.Markdown(extensions=[*profile, 'attr_list'],
+                                     extension_configs=dict(extension_configs or {})).convert(text)
+        return BareMarkdown(baseline, (), (_raw_html_diagnostic(source),))
+    if state.errors:
+        raise next(iter(state.errors.values()))
+    return BareMarkdown(html, tuple(state.mentions.values()),
+                        tuple(state.diagnostics[key] for key in sorted(state.diagnostics)))
+
+
+def _raw_html_diagnostic(source):
+    return BareDiagnostic(source, 'raw_html', '',
+                          'inline raw HTML is unsupported; bare references remain literal')
+
+
+def _install_bare_processors(converter, namespaces, source, labels, language, workspace_language):
+    '''Attach one conversion's bare-reference handlers and return their state.'''
     from markdown.extensions.attr_list import AttrListTreeprocessor
     from markdown.inlinepatterns import HtmlInlineProcessor, InlineProcessor
     from markdown.treeprocessors import Treeprocessor
     from markdown.util import AtomicString, INLINE_PLACEHOLDER_RE
 
-    profile = tuple(extensions)
-    converter = markdown.Markdown(extensions=[*profile, 'attr_list'],
-                                  extension_configs=dict(extension_configs or {}))
     # The semantic escape also works without PyMdown's extra escape support.
     # Copy the list so ordinary Markdown instances keep their existing dialect.
     converter.ESCAPED_CHARS = [*converter.ESCAPED_CHARS, ':']
     attributes = re.compile(AttrListTreeprocessor.BASE_RE)
     records = {}
-    mentions = []
-    diagnostics = {}
-    inline_html = False
+    state = _BareState()
 
     def diagnose(code, spelling, message):
-        diagnostics[(code, spelling)] = BareDiagnostic(source, code, spelling, message)
+        state.diagnostics[(code, spelling)] = BareDiagnostic(source, code, spelling, message)
 
     class TrackInlineHtml(HtmlInlineProcessor):
         def handleMatch(self, match, data):
-            nonlocal inline_html
             result = super().handleMatch(match, data)
             if result[0] is not None:
-                inline_html = True
+                state.inline_html = True
             return result
 
     class BareProcessor(InlineProcessor):
         ANCESTOR_EXCLUDES = ('a', 'img', 'code', 'pre', 'script', 'style', 'span')
 
         def handleMatch(self, match, data):
-            if inline_html:
+            if state.inline_html:
                 return None, None, None
             candidate = next(_iter_bare_candidates(
                 data, source='<inline buffer>', start=match.start(), end=len(data)), None)
@@ -126,7 +152,11 @@ def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
             try:
                 iri = namespaces.expand(candidate.spelling)
             except NamespaceError as error:
-                raise MarkdownBareError(str(error), source, candidate.spelling) from error
+                # A later paragraph may disable bare processing for the whole
+                # document. Only surface these errors after choosing that policy.
+                state.errors[candidate.spelling] = MarkdownBareError(
+                    str(error), source, candidate.spelling)
+                return None, None, None
             label = labels.resolve(iri, candidate.spelling, language, workspace_language)
             if label.ambiguous:
                 diagnose('ambiguous_label', candidate.spelling,
@@ -141,7 +171,8 @@ def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
             for node in root.iter():
                 if node in records:
                     spelling, iri, label = records[node]
-                    mentions.append(BareMention(source, len(mentions) + 1, spelling, iri, label))
+                    state.mentions[node] = BareMention(
+                        source, len(state.mentions) + 1, spelling, iri, label)
 
     patterns = converter.inlinePatterns
     if type(patterns['html']) is not HtmlInlineProcessor:
@@ -161,11 +192,4 @@ def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
                    for name in ('em_strong', 'em_strong2'))):
         raise ValueError('unsupported Markdown inline-processor order for bare references')
     converter.treeprocessors.register(CollectMentions(converter), 'bare_mentions', -2)
-    html = converter.convert(text)
-    if inline_html:
-        baseline = markdown.Markdown(extensions=[*profile, 'attr_list'],
-                                     extension_configs=dict(extension_configs or {})).convert(text)
-        diagnostic = BareDiagnostic(source, 'raw_html', '',
-                                    'inline raw HTML is unsupported; bare references remain literal')
-        return BareMarkdown(baseline, (), (diagnostic,))
-    return BareMarkdown(html, tuple(mentions), tuple(diagnostics[key] for key in sorted(diagnostics)))
+    return state
