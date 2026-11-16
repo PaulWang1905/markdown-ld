@@ -1,0 +1,36 @@
+'''Collect explicit display declarations before rendering any document.'''
+from typing import Iterable, Optional
+
+from .labels import LabelCatalog
+from .metadata import DocumentMetadata
+from .workspace import Workspace
+
+
+def collect_labels(documents: Iterable[Optional[DocumentMetadata]] = (), *,
+                   workspace: Optional[Workspace] = None) -> LabelCatalog:
+    '''Build a fresh catalogue from a workspace and included document metadata.
+
+    Pass loaded metadata with unique source IDs; None denotes an unopted document
+    and contributes nothing. The host chooses which documents belong to this
+    build and supplies the workspace used to load them. All inputs are consumed
+    and preferred-label conflicts checked before the catalogue is returned.
+
+    Declarations already contain their resolved IRIs and languages. Collection
+    neither rebinds them nor reads files or Markdown bodies. Rebuild from current
+    inputs after edits; no declarations persist from earlier calls.
+    '''
+    if workspace is not None and not isinstance(workspace, Workspace):
+        raise TypeError('workspace must be a loaded Workspace or None')
+    candidates = list(workspace.labels) if workspace is not None else []
+    sources = set()
+    for document in documents:
+        if document is None:
+            continue
+        if not isinstance(document, DocumentMetadata):
+            raise TypeError('documents must contain loaded DocumentMetadata records or None')
+        if document.source in sources:
+            raise ValueError(f'duplicate document source {document.source!r}; '
+                             'provide one metadata snapshot per source')
+        sources.add(document.source)
+        candidates.extend(document.labels)
+    return LabelCatalog(candidates)
