@@ -1,10 +1,126 @@
 # Linked data verification report
 
-Latest review: checkpoint 16, 2026-11-16. Current changes follow checkpoint 15,
-committed by the owner as `895d4ca`, and are ready for owner review. Earlier
+Latest review: checkpoint 17, 2026-11-16. Current changes follow checkpoint 16,
+committed by the owner as `f206fb1`, and are ready for owner review. Earlier
 reports below retain their results and test counts at those checkpoints.
 
+## Checkpoint 17 document statement analysis
+
+The new [analysis module](../oxie_linked_data/analysis.py) composes metadata
+resolution, original-body projection, segmentation, and complete-sentence
+matching behind `analyze_statements(DocumentInput(...), workspace=...)`.
+The 154-line implementation returns immutable analysis records without rendering
+HTML, writing files, or activating the site generator. Existing library source
+and generator code are unchanged.
+
+Accepted assertions retain expanded subject/predicate/object IRIs, declaration
+sources, and document-wide candidate ordinals. Repeated facts retain separate
+occurrences. Candidates retain their container IDs and lossless segment ranges
+within the projection. Rejected segmented candidates still consume ordinals;
+skipped or unsegmentable containers do not. These coordinates do not identify
+original Markdown offsets or stable positions across edits.
+
+### Refusal and activation rules verified
+
+No `LinkedData` opt-in means no Markdown analysis, even with a loaded workspace.
+Reference-only opt-in produces no assertions but still validates parsed explicit
+markup. A predicate marker without a sentence mode is an error. Only paragraph
+and list contexts qualify; explicit markers in excluded contexts fail before
+segmentation. `marked` mode skips unmarked containers. Registered-phrase mode
+skips unmarked containers with fewer than two projected references.
+
+Unsupported unmarked boundaries produce a container-scoped
+`unsupported_boundary` diagnostic and no claims from that container. Unsupported
+wording in a segmented candidate produces `unmatched_sentence` and no assertion.
+Other containers can still succeed. Qualifiers and negation are never removed
+to obtain a matching claim. Namespace and projection diagnostics are retained.
+
+Invalid explicit statements and used ambiguous mappings raise
+`StatementAnalysisError`; the whole document call fails without returning its
+earlier accepted assertions. The error retains document/container coordinates,
+an optional candidate ordinal, and the original cause. Ambiguity retains every
+conflicting property and declaration source. Metadata/link/projection failures
+keep their original exception types rather than being downgraded to diagnostics.
+
+### Verification results
+
+| Check | Result |
+|---|---|
+| Previous repository suite | 636 tests |
+| New analysis tests | 49 tests pass |
+| Complete current-environment suite | 685 tests pass |
+| Complete older-environment suite | 685 tests pass |
+| Selected fault-injection checks | All 10 faults detected in temporary copies |
+| Isolated import and ordinary-document analysis | Pass without Oxie or third-party packages |
+| New Python files | Python 3.9 grammar and whitespace checks pass |
+| Documented checkpoint 17 example | Executes successfully |
+| Existing library/generator source and dependency bounds | Unchanged |
+
+Both runtime environments use Python 3.12.14 and PyYAML 6.0.3. The current
+combination is Markdown 3.10.3, PyMdown 11.0.1, and Pygments 2.20.0; the older
+combination is Markdown 3.6, PyMdown 10.0, and Pygments 2.17.0. Python 3.9 was
+checked for syntax only. Other dependency combinations were not tested.
+
+The [49 new tests](../tests/test_linked_data_analysis.py) comprise 9 document
+result/provenance, 11 activation/context, 8 diagnostic, 10 fatal-error, and 11
+workspace/isolation tests. They start with real Markdown and raw YAML; bare,
+labelled, mixed, and marked forms produce the same expanded triple under minimal
+and Oxie default extension profiles. Tests check several candidates per paragraph,
+list boundaries, failed candidates before accepted ones, repeated facts, and
+late failure after an earlier accepted claim.
+
+Workspace tests cover inherited rules, local namespace rebinding without changing
+inherited predicate identity, whole-list phrase overrides, newly ambiguous
+mappings, and cross-document isolation. Configuration tests verify one metadata
+load and one original-body conversion, extension-generator consumption, early
+nested configuration snapshots, and standard `meta` extension aliases. Error
+tests include raw HTML fallback, parsed RDFa attributes, role overwrites, missing
+namespaces, invalid metadata, and code examples that remain inert.
+
+Ten selected faults caused targeted assertion failures: implicit activation,
+skipped context validation, softened explicit boundary errors, reused candidate
+ordinals, deduplicated occurrences, lost projection diagnostics, unmarked
+segmentation in marked-only mode, wrong container provenance, shared nested
+settings, and suppressed used ambiguity. These checks ran in disposable copies;
+they are not exhaustive mutation or branch coverage.
+
+### Run these checks
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_analysis.py' -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+Expected results: 49 tests and 685 tests respectively, both ending in `OK`.
+The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
+suite. Logs: `/tmp/oxie-step17-focused.log`, `/tmp/oxie-step17-tests.log`,
+`/tmp/oxie-step17-minimum-tests.log`, and `/tmp/oxie-step17-mutations.log`.
+The disposable fault-check script is `/tmp/oxie-step17-mutations.py`.
+
+### Scope and next step
+
+The [runnable example](LINKED_DATA_IMPLEMENTATION.md#checkpoint-17-document-statement-analysis)
+demonstrates workspace-backed analysis with accepted, rejected, and unsupported
+candidates. This is a document data API, not automatic build integration or an
+RDF export endpoint. `compile_references` remains reference-only and rejects
+sentence modes. Analysis supplies neither a complete mention catalogue nor a
+renderable AST. Raw HTML still disables the whole projection, and parsed RDFa
+attributes remain outside the supported profile.
+
+The restricted segmenter still refuses ordinary word-ending sentences mixed
+into a controlled paragraph. This checkpoint makes that refusal reviewable;
+it does not expand the accepted grammar. Neither grammar matching nor an
+explicit marker proves the factual truth of a claim.
+
+Next is safe display-label selection for controlled entity slots, before
+combining statements with reference compilation and rendering. Broader
+segmentation, original-file mapping, explicit RDFa annotations/output, general
+RDF terms, graph export, and site activation remain pending. Generator behavior
+is unchanged, so the real-consumer old/new build comparison is not triggered.
+
 ## Checkpoint 16 conservative sentence segmentation
+
+Historical verification for the implementation committed as `f206fb1`.
 
 The new [segmentation module](../oxie_linked_data/segmentation.py) partitions one
 projected container into immutable sentence candidates. Its explicit profile is
@@ -69,14 +185,15 @@ reported boundary, stripping whitespace, folding structural separators, and
 ending a candidate at a predicate reference. These selected checks are not
 exhaustive mutation or branch coverage.
 
-### Run these checks
+### Checkpoint 16 reproduction commands
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_segmentation.py' -v
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Expected results: 47 tests and 636 tests respectively, both ending in `OK`.
+At checkpoint 16 these ran 47 tests and 636 tests respectively, both ending in
+`OK`. See the current checkpoint above for the updated full-suite count.
 The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
 suite. Final full-suite logs are `/tmp/oxie-step16-tests.log` and
 `/tmp/oxie-step16-minimum-tests.log`. Fault-check evidence is in
