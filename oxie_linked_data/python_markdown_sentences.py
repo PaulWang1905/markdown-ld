@@ -59,6 +59,14 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
     Reference origins preserve bare/link kind and token/decoded-destination
     spelling. They do not retain authored nodes or original Markdown offsets.
     '''
+    _, projection = _convert_sentence_inputs(text, namespaces, source=source, extensions=extensions,
+                                             extension_configs=extension_configs)
+    return projection
+
+
+def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
+                             extension_configs=None, on_project=None):
+    '''Private one-conversion hook: validate projection before editing its live nodes.'''
     if not isinstance(text, str):
         raise TypeError('text must be a string snapshot')
     if not isinstance(namespaces, NamespaceMap):
@@ -89,6 +97,8 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
     bare = _install_bare_processors(converter, namespaces, source, LabelCatalog(), None, None)
     entities = {}
     containers = []
+    reference_nodes = {}
+    projection = None
     represented_predicates = set()
     authored_roles = {}
     raw_blocks = False
@@ -131,6 +141,11 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
         return HTML_PLACEHOLDER_RE.sub(
             lambda match: entities.get(match.group(), match.group()), value or '')
 
+    def reference(node, value):
+        # Value-equal references can be distinct occurrences. Keep object identity.
+        reference_nodes[id(value)] = node
+        return [value]
+
     def inline(node):
         mention = links.mentions.get(node)
         if mention is not None:
@@ -144,12 +159,12 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
                 return [UnsupportedInline('link_label')]
             if predicate:
                 represented_predicates.add(node)
-            return [SentenceReference(mention.iri, wording, 'predicate' if predicate else 'entity',
-                                      ReferenceOrigin('link', mention.destination))]
+            return reference(node, SentenceReference(mention.iri, wording, 'predicate' if predicate else 'entity',
+                                                      ReferenceOrigin('link', mention.destination)))
         if node in bare.mentions:
             mention = bare.mentions[node]
-            return [SentenceReference(mention.iri, mention.spelling,
-                                      origin=ReferenceOrigin('bare', mention.spelling))]
+            return reference(node, SentenceReference(mention.iri, mention.spelling,
+                                                      origin=ReferenceOrigin('bare', mention.spelling)))
         return [UnsupportedInline('ordinary_link' if node.tag == 'a' else node.tag)]
 
     def text_parts(value):
@@ -164,6 +179,19 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
         if blocked:
             parts = [UnsupportedInline('container:' + blocked), *parts]
         containers.append(SentenceContainer(source, len(containers) + 1, context, tuple(parts)))
+
+    def finish():
+        nonlocal projection
+        if raw_blocks or bare.inline_html:
+            projection = MarkdownSentenceInputs((), (*links.diagnostics, ProjectionDiagnostic(
+                source, 'raw_html', 'raw HTML disables sentence projection for this document')))
+        else:
+            if bare.errors:
+                raise next(iter(bare.errors.values()))
+            projection = MarkdownSentenceInputs(tuple(containers), (
+                *links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics))))
+        if on_project is not None:
+            on_project(projection, reference_nodes)
 
     class ProjectContainers(Treeprocessor):
         def run(self, root):
@@ -183,6 +211,7 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
                 if predicate_nodes:
                     raise SentenceProjectionError('raw HTML prevents validation of marked predicates',
                                                   source)
+                finish()
                 return
 
             prose = {'p': None, 'td': 'table_cell', 'th': 'table_cell',
@@ -219,6 +248,7 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
             visit(root)
             if predicate_nodes - represented_predicates:
                 raise SentenceProjectionError('predicate marker is inside unsupported content', source)
+            finish()
 
     if type(converter.inlinePatterns['entity']) is not HtmlInlineProcessor:
         raise ValueError('unsupported Markdown entity processor for sentence projection')
@@ -229,11 +259,8 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
     converter.preprocessors.register(TrackBlocks(converter), 'html_block', 20)
     converter.treeprocessors.register(TrackAttributes(converter), 'attr_list', 8)
     converter.treeprocessors.register(ProjectContainers(converter), 'sentence_inputs', -3)
-    converter.convert(text)
-    if raw_blocks or bare.inline_html:
-        return MarkdownSentenceInputs((), (*links.diagnostics, ProjectionDiagnostic(
-            source, 'raw_html', 'raw HTML disables sentence projection for this document')))
-    if bare.errors:
-        raise next(iter(bare.errors.values()))
-    return MarkdownSentenceInputs(tuple(containers), (
-        *links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics))))
+    html = converter.convert(text)
+    if projection is None:
+        # Markdown returns early for an empty/whitespace-only body.
+        finish()
+    return html, projection

@@ -1,10 +1,131 @@
 # Linked data verification report
 
-Latest review: checkpoint 19, 2026-11-16. Current changes follow checkpoint 18,
-committed by the owner as `fc0deda`, and are ready for owner review. Earlier
+Latest review: checkpoint 20, 2026-11-16. Current changes follow checkpoint 19,
+committed by the owner as `2c50302`, and are ready for owner review. Earlier
 reports below retain their results and test counts at those checkpoints.
 
+## Checkpoint 20 isolated statement rendering
+
+The new [renderer](../oxie_linked_data/rendering.py) returns HTML alongside the
+original statement analysis and applied display-choice records. Supported
+semantic bodies use one Markdown conversion: the projection retains live
+reference nodes privately, complete document analysis validates every candidate,
+and only then are bare nodes in accepted statements given controlled labels.
+The 116-line renderer imports Markdown lazily and has no Oxie dependency.
+
+The analyzer's metadata/configuration preparation and projection-analysis loop
+were extracted into private shared helpers without changing its public contract.
+The projection adapter now has a private conversion hook; its public function
+still returns immutable projection data only. Nodes are matched by reference
+object identity, preserving repeated value-equal occurrences independently.
+No live tree nodes escape into results.
+
+Authored links keep their wording, emphasis, IDs, titles, classes, and predicate
+markup. Semantic destinations expand as before, including exact IRI handling
+through HTML escaping. Only selected bare span text changes. Generated labels
+remain atomic plain text and never enter matching or collection. The analysis
+still contains original token text, unchanged assertion identities, and rule
+provenance. A late fatal statement error prevents any display selection and
+returns no HTML.
+
+### Verification results
+
+| Check | Result |
+|---|---|
+| Previous repository suite | 767 tests |
+| Existing linked-data tests after shared-helper refactor | 660 tests pass |
+| New rendering tests | 54 tests pass |
+| Complete current-environment suite | 821 tests pass |
+| Complete older-environment suite | 821 tests pass |
+| Selected fault-injection checks | All 10 faults detected in temporary copies |
+| Isolated renderer import | Pass without Oxie, Markdown, YAML, or RDF imports |
+| Changed Python files | Python 3.9 grammar and whitespace checks pass |
+| Documented checkpoint 20 example | Executes successfully |
+| Generator source, templates, and dependency bounds | Unchanged |
+
+Both runtime environments use Python 3.12.14 and PyYAML 6.0.3. The current
+combination is Markdown 3.10.3, PyMdown 11.0.1, and Pygments 2.20.0; the older
+combination is Markdown 3.6, PyMdown 10.0, and Pygments 2.17.0. Python 3.9 was
+checked for syntax only. Other dependency combinations were not tested.
+
+The [54 tests](../tests/test_linked_data_rendering.py) comprise 14 HTML/occurrence,
+11 label-choice, 11 failure, 8 fallback, and 10 isolation tests. They inspect
+actual HTML, expanded assertions, display records, diagnostic coordinates,
+retained character references, and an HTML parser's decoded link destinations.
+Key forms run under minimal and Oxie default Markdown profiles. Repeated equal
+references all receive their own updates; rejected references beside accepted
+ones retain their identifiers. Explicit links with identical visible spelling
+remain authored links, and predicate labels never come from the catalogue.
+
+Catalogue tests cover inherited metadata labels, supplied complete catalogues,
+forward titles and authored links, workspace-language fallback, missing labels,
+ambiguity, and unsupported display text. Preferred-label conflicts between local
+metadata and workspace still fail before conversion even if a catalogue was
+supplied. The default catalogue does not learn from body text. Display diagnostics
+follow analysis diagnostics and retain container, candidate, and projection-part
+coordinates; declaration sources remain on the label choices.
+
+Failure tests exercise late marked errors, late used ambiguity, unresolved
+namespaces, malformed metadata, invalid semantic links, overwritten roles,
+unsupported RDFa attributes, and excluded marked contexts. Spies verify one
+metadata load and one original-body conversion for supported input, and complete
+analysis before label selection. Empty/whitespace-only bodies finish analysis
+despite Markdown's early return. State, nested settings, extension generators,
+standard `meta` aliases, and subsequent conversions remain isolated.
+
+Ten deliberate faults caused targeted assertion failures: merging equal reference
+nodes, substituting rejected candidates, overwriting explicit links, flattening
+authored nodes, selecting before validation, bypassing preferred-label conflicts,
+publishing an abandoned raw HTML pass, re-enabling body metadata parsing in
+fallback, reporting incorrect display positions, and converting supported source
+twice. These selected checks ran in disposable copies and are not exhaustive
+mutation or branch coverage.
+
+### Run these checks
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_rendering.py' -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+Expected results: 54 tests and 821 tests respectively, both ending in `OK`.
+The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
+suite. Logs: `/tmp/oxie-step20-refactor.log`, `/tmp/oxie-step20-focused.log`,
+`/tmp/oxie-step20-tests.log`, `/tmp/oxie-step20-minimum-tests.log`, and
+`/tmp/oxie-step20-mutations.log`. The disposable fault-check script is
+`/tmp/oxie-step20-mutations.py`.
+
+### Scope and next step
+
+The [runnable example](LINKED_DATA_IMPLEMENTATION.md#checkpoint-20-isolated-statement-rendering)
+renders a bare subject using its shared label and preserves an emphasized
+authored object link, while returning the corresponding location assertion.
+
+This is an isolated statement renderer. Automatic labels currently apply only
+to accepted statement slots. Bare IDs in rejected sentences, excluded contexts,
+ordinary prose, and reference-only documents retain identifier text in their
+parsed spans. The full authoring contract still needs reference-wide labeling
+and batch compilation; this function does not replace `compile_references`.
+Without a supplied catalogue, only workspace and current document metadata
+supply labels. A supplied catalogue is authoritative and must already cover the
+caller's intended included documents.
+
+Ordinary documents render baseline Markdown. Raw HTML in semantic documents
+keeps the existing conservative analysis fallback: no assertions or automatic
+substitution. The renderer discards its first HTML output and reparses the
+original body with only semantic link resolution. This fallback uses two
+conversions and retains the raw-HTML diagnostic; parsed marked failures remain
+fatal. Both semantic paths keep standard `meta` parsing out of the body.
+
+No RDFa attributes, graph serialization, complete mention catalogue, source-file
+mapping, file writes, or site activation are added. Next is reference-wide label
+integration with a complete batch catalogue while retaining statement-slot
+restrictions. Generator behavior is unchanged, so the real-consumer old/new build
+comparison is not triggered. No commit was made; ready for owner review.
+
 ## Checkpoint 19 reference origin through sentence analysis
+
+Historical verification for the implementation committed as `2c50302`.
 
 The [sentence model](../oxie_linked_data/sentences.py) now carries an optional,
 immutable `ReferenceOrigin(kind, spelling)`. The
@@ -84,14 +205,15 @@ labels for links, guessing unknown origin, and dropping origins during
 segmentation. Faults ran only in disposable copies; these are selected checks,
 not exhaustive mutation or branch coverage.
 
-### Run these checks
+### Checkpoint 19 reproduction commands
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_reference_origins.py' -v
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Expected results: 41 tests and 767 tests respectively, both ending in `OK`.
+At checkpoint 19 these ran 41 tests and 767 tests respectively, both ending in
+`OK`. See the current checkpoint above for the updated full-suite count.
 The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
 suite. Logs: `/tmp/oxie-step19-focused.log`, `/tmp/oxie-step19-tests.log`,
 `/tmp/oxie-step19-minimum-tests.log`, and `/tmp/oxie-step19-mutations.log`.

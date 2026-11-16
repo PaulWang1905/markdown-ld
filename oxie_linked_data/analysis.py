@@ -87,6 +87,16 @@ def analyze_statements(document: DocumentInput, *, workspace: Optional[Workspace
     No HTML, complete mention catalogue, RDF serialization, or files are produced.
     Container ranges are projection coordinates, not original-file locations.
     '''
+    metadata, profile, configs = _prepare_analysis(document, workspace, extensions, extension_configs)
+    if metadata is None:
+        return StatementAnalysis(document.source, None, None)
+    projection = project_sentence_inputs(document.body, metadata.namespaces, source=document.source,
+                                         extensions=profile, extension_configs=configs)
+    return _analyze_projection(document.source, metadata, projection)
+
+
+def _prepare_analysis(document, workspace, extensions, extension_configs):
+    '''Capture configuration and resolve metadata before any body conversion.'''
     if not isinstance(document, DocumentInput):
         raise TypeError('document must be a DocumentInput snapshot')
     if workspace is not None and not isinstance(workspace, Workspace):
@@ -102,11 +112,11 @@ def analyze_statements(document: DocumentInput, *, workspace: Optional[Workspace
     metadata = (load_document_metadata(document.metadata, source=f'{document.source}:metadata',
                                        workspace=workspace)
                 if document.metadata is not None else None)
-    if metadata is None:
-        return StatementAnalysis(document.source, None, None)
+    return metadata, profile, configs
 
-    projection = project_sentence_inputs(document.body, metadata.namespaces, source=document.source,
-                                         extensions=profile, extension_configs=configs)
+
+def _analyze_projection(source, metadata, projection):
+    '''Validate the complete projection before any caller applies display choices.'''
     registry = RelationRegistry(metadata.relations)
     diagnostics = [*metadata.diagnostics, *projection.diagnostics]
     candidates = []
@@ -117,13 +127,13 @@ def analyze_statements(document: DocumentInput, *, workspace: Optional[Workspace
         markers = [index for index, part in references if part.role == 'predicate']
         if mode is None:
             if markers:
-                raise StatementAnalysisError('a predicate marker requires sentence mode', document.source,
+                raise StatementAnalysisError('a predicate marker requires sentence mode', source,
                                              container.ordinal, InlinePosition(markers[0], 0))
             continue
         if container.context not in ('paragraph', 'list_item'):
             if markers:
                 raise StatementAnalysisError(f'predicate markers are unsupported in {container.context}',
-                                             document.source, container.ordinal,
+                                             source, container.ordinal,
                                              InlinePosition(markers[0], 0))
             continue
         if not markers and (mode != 'registered_phrases' or len(references) < 2):
@@ -132,9 +142,9 @@ def analyze_statements(document: DocumentInput, *, workspace: Optional[Workspace
             segments = segment_sentences(container.parts, language=metadata.language)
         except SegmentationError as error:
             if markers:
-                raise StatementAnalysisError(str(error), document.source, container.ordinal,
+                raise StatementAnalysisError(str(error), source, container.ordinal,
                                              error.position) from error
-            diagnostics.append(StatementDiagnostic(document.source, container.ordinal,
+            diagnostics.append(StatementDiagnostic(source, container.ordinal,
                                                     'unsupported_boundary', str(error), error.position))
             continue
         for segment in segments:
@@ -142,13 +152,13 @@ def analyze_statements(document: DocumentInput, *, workspace: Optional[Workspace
             try:
                 result = match_sentence(segment.parts, mode=mode, language=metadata.language,
                                         relations=registry, context=container.context,
-                                        source=document.source, ordinal=ordinal)
+                                        source=source, ordinal=ordinal)
             except SentenceError as error:
-                raise StatementAnalysisError(str(error), document.source, container.ordinal,
+                raise StatementAnalysisError(str(error), source, container.ordinal,
                                              segment.start, ordinal) from error
             candidates.append(AnalyzedCandidate(ordinal, container.ordinal, segment, result.assertion))
             if result.diagnostic is not None:
-                diagnostics.append(StatementDiagnostic(document.source, container.ordinal,
+                diagnostics.append(StatementDiagnostic(source, container.ordinal,
                                                         'unmatched_sentence', result.diagnostic,
                                                         segment.start, ordinal))
-    return StatementAnalysis(document.source, metadata, projection, tuple(candidates), tuple(diagnostics))
+    return StatementAnalysis(source, metadata, projection, tuple(candidates), tuple(diagnostics))

@@ -1,0 +1,116 @@
+'''Experimental statement HTML; automatic labels apply only to accepted claims.'''
+from dataclasses import dataclass
+from html import escape
+from typing import Iterable, Mapping, Optional, Tuple
+
+from .analysis import (
+    AnalysisDiagnostic, StatementAnalysis, StatementDiagnostic, _analyze_projection, _prepare_analysis,
+)
+from .collection import collect_labels
+from .compiler import DocumentInput
+from .labels import LabelCatalog
+from .python_markdown import render_link_mentions
+from .python_markdown_sentences import ProjectionDiagnostic, _convert_sentence_inputs
+from .segmentation import InlinePosition
+from .sentence_labels import SentenceLabel, select_reference_label
+from .sentences import SentenceReference
+from .statements import AssertionOccurrence
+from .workspace import Workspace
+
+
+@dataclass(frozen=True)
+class RenderedSentenceLabel:
+    '''One applied display choice located in the unchanged sentence projection.'''
+
+    container_ordinal: int
+    candidate_ordinal: int
+    position: InlinePosition
+    label: SentenceLabel
+
+
+@dataclass(frozen=True)
+class RenderedStatements:
+    html: str
+    analysis: StatementAnalysis
+    labels: Tuple[RenderedSentenceLabel, ...] = ()
+
+    @property
+    def assertions(self) -> Tuple[AssertionOccurrence, ...]:
+        return self.analysis.assertions
+
+    @property
+    def diagnostics(self) -> Tuple[AnalysisDiagnostic, ...]:
+        return (*self.analysis.diagnostics, *(
+            StatementDiagnostic(self.analysis.source, item.container_ordinal,
+                                item.label.diagnostic.code, item.label.diagnostic.message,
+                                item.position, item.candidate_ordinal)
+            for item in self.labels if item.label.diagnostic is not None))
+
+
+def render_statements(document: DocumentInput, *, workspace: Optional[Workspace] = None,
+                      labels: Optional[LabelCatalog] = None, extensions: Iterable[str] = (),
+                      extension_configs: Optional[Mapping[str, dict]] = None) -> RenderedStatements:
+    '''Analyze and render original Markdown using the same parsed reference nodes.
+
+    Only bare references in accepted statements receive controlled display labels.
+    All other wording retains its parsed content, including explicit links and
+    predicate labels. Semantic link destinations still expand normally. This is
+    an isolated prototype, not a replacement for the reference compiler.
+
+    Supply a completed catalogue for cross-document/occurrence labels. Otherwise
+    only workspace and this document's metadata declarations supply labels; no
+    labels are learned from the body or generated output. Fatal analysis errors
+    return no HTML, even when earlier candidates were valid.
+
+    Ordinary documents use baseline Markdown. Raw HTML in an opted-in document
+    retains the analyzer's conservative fallback: no assertions or display
+    substitutions, with a links-only reparse of the original body. Marked errors
+    remain fatal. No RDFa, graph serialization, file writes, or site activation.
+    '''
+    if labels is not None and not isinstance(labels, LabelCatalog):
+        raise TypeError('labels must be a LabelCatalog or None')
+    metadata, profile, configs = _prepare_analysis(document, workspace, extensions, extension_configs)
+
+    import markdown
+    from markdown.util import AtomicString
+
+    if metadata is None:
+        html = markdown.Markdown(extensions=profile, extension_configs=configs).convert(document.body)
+        return RenderedStatements(html, StatementAnalysis(document.source, None, None))
+    local_labels = collect_labels([metadata], workspace=workspace)
+    if labels is None:
+        labels = local_labels
+    analysis = None
+    displays = []
+
+    def apply_labels(projection, reference_nodes):
+        nonlocal analysis
+        analysis = _analyze_projection(document.source, metadata, projection)
+        positions = {id(part): InlinePosition(index, 0)
+                     for container in projection.containers for index, part in enumerate(container.parts)
+                     if isinstance(part, SentenceReference)}
+        for candidate in analysis.candidates:
+            if candidate.assertion is None:
+                continue
+            for part in candidate.segment.parts:
+                if not isinstance(part, SentenceReference):
+                    continue
+                choice = select_reference_label(part, labels=labels, language=metadata.language,
+                                                workspace_language=metadata.workspace_language)
+                if choice is None:
+                    continue
+                node = reference_nodes[id(part)]
+                node.text = AtomicString(escape(choice.text, quote=False))
+                displays.append(RenderedSentenceLabel(candidate.container_ordinal, candidate.ordinal,
+                                                       positions[id(part)], choice))
+
+    html, projection = _convert_sentence_inputs(
+        document.body, metadata.namespaces, source=document.source, extensions=profile,
+        extension_configs=configs, on_project=apply_labels)
+    if any(isinstance(item, ProjectionDiagnostic) and item.code == 'raw_html'
+           for item in projection.diagnostics):
+        body_profile = tuple(name for name in profile if name not in (
+            'meta', 'markdown.extensions.meta', 'markdown.extensions.meta:MetaExtension'))
+        html = render_link_mentions(document.body, metadata.namespaces, source=document.source,
+                                    extensions=body_profile, extension_configs=configs).html
+    return RenderedStatements(html, analysis, tuple(displays))
