@@ -1,10 +1,11 @@
-'''Load namespace and display-label declarations from an explicit YAML snapshot.'''
+'''Load namespace, label, and relation declarations from an explicit YAML snapshot.'''
 import re
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from .labels import LabelCandidate, LabelKind
 from .namespaces import NamespaceError, NamespaceMap
+from .relations import RelationDefinition, RelationError
 
 
 _YAML = 'tag:yaml.org,2002:'
@@ -41,6 +42,7 @@ class Workspace:
     namespaces: NamespaceMap
     language: Optional[str]
     terms: Tuple[WorkspaceTerm, ...]
+    relations: Tuple[RelationDefinition, ...] = ()
 
     @property
     def labels(self) -> Tuple[LabelCandidate, ...]:
@@ -126,12 +128,43 @@ def _read_terms(reader, node, namespaces):
     return tuple(terms)
 
 
+def _read_relations(reader, node, namespaces, language):
+    field = 'sentence_triples'
+    settings = reader.fields(node, field, ('relations',))
+    if 'relations' not in settings:
+        return ()
+    field += '.relations'
+    definitions = []
+    seen_iris = {}
+    for key, value in reader.mapping(settings['relations'], field):
+        entry_field = f'{field}[{key.value!r}]'
+        try:
+            iri = namespaces.expand(key.value)
+        except NamespaceError as error:
+            reader.fail(key, entry_field, str(error))
+        if iri in seen_iris:
+            reader.fail(key, entry_field,
+                        f'duplicate relation {iri!r}; first at {seen_iris[iri]}')
+        seen_iris[iri] = reader.location(key)
+        entry = reader.fields(value, entry_field, ('phrases',))
+        phrases = entry.get('phrases')
+        if phrases is None or phrases.id != 'sequence' or phrases.tag != _YAML + 'seq':
+            reader.fail(phrases or value, entry_field + '.phrases', 'expected a phrase list')
+        texts = tuple(reader.string(item, f'{entry_field}.phrases[{index}]')
+                      for index, item in enumerate(phrases.value))
+        try:
+            definitions.append(RelationDefinition(iri, language, texts, reader.location(key)))
+        except RelationError as error:
+            reader.fail(key, entry_field, str(error))
+    return tuple(definitions)
+
+
 def load_workspace(text: str, *, source: str) -> Workspace:
-    '''Parse version 1 namespaces and labels, without reading files or rendering.
+    '''Parse version 1 workspace declarations, without reading files or rendering.
 
     PyYAML is imported only when this adapter is called. YAML aliases and merge
-    keys are unsupported. Sentence rules and document metadata come in later
-    checkpoints; unsupported fields fail instead of being silently ignored.
+    keys are unsupported. Relation phrases supply mappings, never an activation
+    mode. Document metadata and sentence extraction come in later checkpoints.
     '''
     if not isinstance(text, str):
         raise TypeError('text must be a string snapshot')
@@ -153,7 +186,8 @@ def load_workspace(text: str, *, source: str) -> Workspace:
     try:
         loader = WorkspaceLoader(text)
         root = loader.get_single_node()
-        fields = reader.fields(root, 'workspace', ('version', 'language', 'prefixes', 'terms'))
+        fields = reader.fields(root, 'workspace',
+                               ('version', 'language', 'prefixes', 'terms', 'sentence_triples'))
         version = fields.get('version')
         if version is None or version.id != 'scalar' or version.tag != _YAML + 'int':
             reader.fail(version or root, 'version', 'expected integer version 1')
@@ -179,7 +213,9 @@ def load_workspace(text: str, *, source: str) -> Workspace:
         namespaces = NamespaceMap(bindings)
 
         terms = (_read_terms(reader, fields['terms'], namespaces) if 'terms' in fields else ())
-        return Workspace(namespaces, language, terms)
+        relations = (_read_relations(reader, fields['sentence_triples'], namespaces, language)
+                     if 'sentence_triples' in fields else ())
+        return Workspace(namespaces, language, terms, relations)
     except yaml.YAMLError as error:
         mark = getattr(error, 'problem_mark', None)
         position = getattr(error, 'position', 0)

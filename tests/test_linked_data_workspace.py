@@ -4,7 +4,7 @@ from dataclasses import FrozenInstanceError
 
 import yaml
 
-from oxie_linked_data import LabelCatalog, LabelKind
+from oxie_linked_data import LabelCatalog, LabelKind, RelationRegistry
 from oxie_linked_data.workspace import WorkspaceError, load_workspace
 
 
@@ -22,6 +22,11 @@ terms:
   ":garden":
     labels: {en: "the garden"}
   "ont:Cat": {}
+'''
+RELATIONS = '''sentence_triples:
+  relations:
+    "ont:locatedIn":
+      phrases: ["is in", "is located in"]
 '''
 
 
@@ -57,6 +62,7 @@ class TestWorkspace(unittest.TestCase):
                 self.assertEqual(workspace.namespaces.bindings, {})
                 self.assertEqual(workspace.terms, ())
                 self.assertEqual(workspace.labels, ())
+                self.assertEqual(workspace.relations, ())
 
     def test_full_iri_without_prefixes_and_plain_label_text(self):
         text = '''version: 1
@@ -124,7 +130,7 @@ terms:
                 with self.assertRaises(WorkspaceError):
                     load(text)
 
-    def test_unknown_fields_and_unimplemented_sentence_rules_are_not_ignored(self):
+    def test_unknown_fields_and_workspace_activation_modes_are_not_ignored(self):
         for text in ('version: 1\nlanguages: en',
                      'version: 1\nsentence_triples: {mode: registered_phrases}',
                      WORKSPACE.replace('"ont:Cat": {}', '"ont:Cat": {label: "Cat"}')):
@@ -225,6 +231,88 @@ terms:
                     load_workspace('version: 1', source=source)
         with self.assertRaises(WorkspaceError):
             load(SOURCE)
+
+
+class TestWorkspaceRelations(unittest.TestCase):
+    def test_workspace_relations_resolve_with_declaration_language_and_source(self):
+        workspace = load(WORKSPACE + RELATIONS)
+        self.assertEqual(workspace.relations[0].language, 'en')
+        self.assertEqual(workspace.relations[0].source, SOURCE + ':15:5')
+        choice = RelationRegistry(workspace.relations).resolve('is in', 'en')
+        self.assertEqual(choice.predicate, 'https://example.org/vocab#locatedIn')
+        self.assertEqual(workspace.labels, load().labels)
+        self.assertFalse(hasattr(workspace, 'mode'))
+
+    def test_full_predicate_iri_does_not_need_a_namespace(self):
+        text = 'version: 1\nlanguage: en\n' + RELATIONS.replace(
+            'ont:locatedIn', 'https://example.org/vocab#locatedIn')
+        self.assertEqual(load(text).relations[0].predicate, 'https://example.org/vocab#locatedIn')
+
+    def test_relation_language_is_required_without_guessing_from_phrase(self):
+        for replacement in ('', 'language: fr\n', 'language: en-GB\n', 'language: und\n'):
+            with self.subTest(replacement=replacement):
+                with self.assertRaisesRegex(WorkspaceError, 'supported language en'):
+                    load(WORKSPACE.replace('language: en\n', replacement) + RELATIONS)
+        self.assertEqual(load(WORKSPACE.replace('language: en', 'language: EN')
+                              + RELATIONS).relations[0].language, 'en')
+
+    def test_empty_settings_and_phrase_lists_remain_inert(self):
+        for settings in ('{}', '{relations: {}}'):
+            with self.subTest(settings=settings):
+                self.assertEqual(load('version: 1\nsentence_triples: ' + settings).relations, ())
+        workspace = load(WORKSPACE + RELATIONS.replace('["is in", "is located in"]', '[]'))
+        self.assertEqual(workspace.relations[0].phrases, ())
+        self.assertIsNone(RelationRegistry(workspace.relations).resolve('is in', 'en').predicate)
+
+    def test_duplicate_normalized_phrases_coalesce_and_collisions_remain_ambiguous(self):
+        text = WORKSPACE + RELATIONS.replace('"is located in"', '"is  in"')
+        workspace = load(text + '    "ont:partOf": {phrases: ["is in"]}\n')
+        self.assertEqual(workspace.relations[0].phrases, ('is in',))
+        choice = RelationRegistry(workspace.relations).resolve('is in', 'en')
+        self.assertTrue(choice.ambiguous)
+        self.assertIsNone(choice.predicate)
+        self.assertEqual(len(choice.sources), 2)
+
+    def test_duplicate_yaml_keys_and_expanded_predicates_are_errors(self):
+        cases = (
+            RELATIONS + '  relations: {}\n',
+            RELATIONS + '    "ont:locatedIn": {phrases: []}\n',
+            RELATIONS + '      phrases: []\n',
+            RELATIONS + '    "https://example.org/vocab#locatedIn": {phrases: []}\n',
+        )
+        for suffix in cases:
+            with self.subTest(suffix=suffix):
+                with self.assertRaisesRegex(WorkspaceError, 'duplicate.*first at'):
+                    load(WORKSPACE + suffix)
+
+    def test_malformed_relation_configuration_is_rejected(self):
+        cases = (
+            'sentence_triples: null', 'sentence_triples: []',
+            'sentence_triples: {relations: null}', 'sentence_triples: {relations: []}',
+            'sentence_triples: {mode: marked}',
+            'sentence_triples: {relations: {"ont:locatedIn": {}}}',
+            'sentence_triples: {relations: {"ont:locatedIn": null}}',
+            RELATIONS.replace('ont:locatedIn', 'unknown:locatedIn'),
+            RELATIONS.replace('phrases:', 'phrase:'),
+        )
+        for value in ('is in', 'null', '{}', '[true]', '[42]', '[!custom text]',
+                      '["in"]', '["is not in"]', '[" "]', '["is in."]'):
+            cases += (RELATIONS.replace('["is in", "is located in"]', value),)
+        for suffix in cases:
+            with self.subTest(suffix=suffix):
+                with self.assertRaises(WorkspaceError) as caught:
+                    load(WORKSPACE + suffix)
+                self.assertEqual(caught.exception.source, SOURCE)
+                self.assertIn('sentence_triples', caught.exception.field)
+
+    def test_document_prefix_override_cannot_reinterpret_workspace_rule(self):
+        workspace = load(WORKSPACE + RELATIONS)
+        namespaces = workspace.namespaces.with_overrides({'ont': 'https://other.example/#'})
+        parent = RelationRegistry(workspace.relations)
+        self.assertEqual(parent.resolve('is in', 'en').predicate,
+                         'https://example.org/vocab#locatedIn')
+        self.assertIsNone(parent.resolve('is in', 'en',
+                                         predicate=namespaces.expand('ont:locatedIn')).predicate)
 
 
 if __name__ == '__main__':
