@@ -1,10 +1,102 @@
 # Linked data verification report
 
-Latest review: checkpoint 12, 2026-11-16. The previous checkpoint 11 report is
-retained below as a historical record. Current changes follow commit `ec0a6cb`
-and are ready for owner review before committing.
+Latest review: checkpoint 13, 2026-11-16. Current changes follow checkpoint 12,
+committed by the owner as `6cd44ba`, and are ready for owner review. Earlier
+reports below retain their results and test counts at those checkpoints.
+
+## Checkpoint 13 explicit IRI statements
+
+The new [statement module](../oxie_linked_data/statements.py) adds immutable
+`IriTriple` and `AssertionOccurrence` records, plus `resolve_iri_triple` and
+field-specific `StatementError` diagnostics. The implementation is 87 lines
+and imports only standard-library code and the existing namespace resolver.
+
+Every triple requires an explicit subject, predicate, and object. The resolver
+expands compact identifiers in a supplied namespace scope. Direct construction
+requires expanded identifiers, so callers cannot bypass validation. Unknown
+or ambiguous relation choices cannot supply a missing predicate. No display
+label, sentence wording, or Turtle shorthand is interpreted by this module.
+
+This initial profile supports HTTP(S) IRIs in all three roles. Full RDF also
+allows blank-node subjects and literal/blank-node objects, and compares IRIs
+by exact strings. This module preserves that identity rule while intentionally
+supporting only the resource-IRI subset; unsupported terms are rejected, not
+coerced into IRIs. See [RDF 1.1 triples and IRI identity](https://www.w3.org/TR/rdf11-concepts/#section-triples).
+
+Triple equality excludes provenance. Separate occurrences preserve repeated
+assertions across documents or at different ordinals in one document. Rule
+declaration source IDs are copied, deduplicated, and sorted. Source IDs remain
+opaque strings; ordinals are caller-supplied positive integers, not file offsets.
+The model does not check that sources exist or assign occurrence IDs itself.
+
+### Verification results
+
+| Check | Result |
+|---|---|
+| Previous repository suite | 445 tests |
+| New statement tests | 38 tests pass |
+| Complete current-environment suite | 483 tests pass |
+| Complete older-environment suite | 483 tests pass |
+| Selected fault-injection checks | All 7 faults detected in temporary package copies |
+| Isolated import and construction | Pass with only the standard library available |
+| New source and test files | Python 3.9 grammar and whitespace checks pass |
+| Existing library/generator source and dependency bounds | Unchanged |
+
+Both environments use Python 3.12.14 and PyYAML 6.0.3. The current combination
+is Markdown 3.10.3, PyMdown 11.0.1, and Pygments 2.20.0; the older combination
+is Markdown 3.6, PyMdown 10.0, and Pygments 2.17.0. Python 3.9 was checked for
+syntax only, and other dependency combinations were not tested.
+
+The [38 tests](../tests/test_linked_data_statements.py) comprise 14 triple-model
+tests, 10 resolution tests, 10 occurrence tests, and 4 integration tests. Their
+input matrices exercise all three roles through both direct construction and
+resolution. They cover malformed identifiers, unsupported term types, namespace
+aliases and overrides, exact Unicode/percent/case identity, direction, required
+roles, missing or ambiguous predicates, immutable provenance, repeated facts,
+and operation without importing Oxie, Markdown, YAML, or an RDF library.
+
+Seven selected faults were introduced in disposable copies and each produced
+an assertion failure in its targeted test:
+
+| Deliberate fault | Detecting test area |
+|---|---|
+| Skip direct predicate validation | Invalid values in each role |
+| Reverse subject and object | Explicit direction after expansion |
+| Guess an unresolved predicate | Missing/ambiguous phrase choices |
+| Lowercase resolved IRIs | Exact expanded identity |
+| Accept `True` as an ordinal | Positive integer validation excluding booleans |
+| Retain a mutable rule-source list | Provenance input snapshot |
+| Exclude the source from occurrence equality | Repeated facts across documents |
+
+This is selected fault testing, not exhaustive mutation or branch coverage.
+The unchanged generator suite passed; no generator behavior was modified, so
+the real-consumer old/new build comparison is not triggered by this checkpoint.
+
+### Run these checks
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_statements.py' -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+Expected results: 38 tests and 483 tests respectively, both ending in `OK`.
+The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
+suite. Session logs are `/tmp/oxie-step13-tests.log`,
+`/tmp/oxie-step13-minimum-tests.log`, and `/tmp/oxie-step13-mutations.log`.
+The temporary fault-check script is `/tmp/oxie-step13-mutations.py`.
+
+### Remaining boundary
+
+The new API validates identifier roles, not sentence completeness, factual truth,
+or agreement between prose and annotations. It does not turn two mentions into
+a relationship. Sentence modes in `compile_references` remain disabled. Literal
+and blank-node terms, full RDF syntax parsing, source ranges, graph export, and
+site integration still need their own implementation checkpoints. Next is
+complete controlled-sentence validation before any automatic assertion emission.
 
 ## Checkpoint 12 reference compilation
+
+Historical verification for the implementation committed as `6cd44ba`.
 
 The library now has a single reference-compilation entry point:
 [`compile_references`](../oxie_linked_data/compiler.py). It loads supplied YAML
@@ -98,14 +190,15 @@ These selected checks demonstrate sensitivity to those defects; they do not
 claim exhaustive mutation or branch coverage. Changed Python files passed
 Python 3.9 grammar checks; runtime tests were performed on Python 3.12 only.
 
-### Run the current checks
+### Checkpoint 12 reproduction commands
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_compiler.py' -v
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Expected results: 71 tests and 445 tests respectively, both ending in `OK`.
+At checkpoint 12 these ran 71 tests and 445 tests respectively, both ending in
+`OK`. See the current checkpoint above for the updated full-suite count.
 The older environment used `/tmp/oxie-step5-minimum/bin/python` with the same
 commands. Session logs are `/tmp/oxie-step12-tests.log`,
 `/tmp/oxie-step12-minimum-tests.log`, and `/tmp/oxie-step12-mutations.log`.
