@@ -1,13 +1,14 @@
-'''Collect explicit display declarations before rendering any document.'''
+'''Collect authored display labels before rendering any document.'''
 from typing import Iterable, Optional
 
-from .labels import LabelCatalog
+from .labels import LabelCandidate, LabelCatalog, LabelKind
 from .metadata import DocumentMetadata
 from .workspace import Workspace
 
 
 def collect_labels(documents: Iterable[Optional[DocumentMetadata]] = (), *,
-                   workspace: Optional[Workspace] = None) -> LabelCatalog:
+                   workspace: Optional[Workspace] = None,
+                   occurrence_labels: Iterable[LabelCandidate] = ()) -> LabelCatalog:
     '''Build a fresh catalogue from a workspace and included document metadata.
 
     Pass loaded metadata with unique source IDs; None denotes an unopted document
@@ -18,6 +19,10 @@ def collect_labels(documents: Iterable[Optional[DocumentMetadata]] = (), *,
     Declarations already contain their resolved IRIs and languages. Collection
     neither rebinds them nor reads files or Markdown bodies. Rebuild from current
     inputs after edits; no declarations persist from earlier calls.
+
+    occurrence_labels adds eligible authored link text from the same included,
+    opted-in documents. The host supplies those candidates after body analysis;
+    they must use the OCCURRENCE tier and never come from generated display text.
     '''
     if workspace is not None and not isinstance(workspace, Workspace):
         raise TypeError('workspace must be a loaded Workspace or None')
@@ -33,4 +38,10 @@ def collect_labels(documents: Iterable[Optional[DocumentMetadata]] = (), *,
                              'provide one metadata snapshot per source')
         sources.add(document.source)
         candidates.extend(document.labels)
+    for candidate in occurrence_labels:
+        if not isinstance(candidate, LabelCandidate):
+            raise TypeError('occurrence_labels must contain LabelCandidate records')
+        if candidate.kind != LabelKind.OCCURRENCE:
+            raise ValueError('occurrence_labels must use the OCCURRENCE tier')
+        candidates.append(candidate)
     return LabelCatalog(candidates)
