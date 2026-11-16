@@ -134,8 +134,10 @@ class TestLabelCatalog(unittest.TestCase):
             script = '''
 import sys
 sys.path.insert(0, sys.argv[1])
-from oxie_linked_data import LabelCatalog
-assert LabelCatalog().resolve('https://example.org/#felix', ':felix').text == ':felix'
+from oxie_linked_data import LabelCatalog, NamespaceMap
+iri = NamespaceMap({'': 'https://example.org/#'}).expand(':felix')
+assert iri == 'https://example.org/#felix'
+assert LabelCatalog().resolve(iri, ':felix').text == ':felix'
 assert 'oxie' not in sys.modules
 '''
             result = subprocess.run(
