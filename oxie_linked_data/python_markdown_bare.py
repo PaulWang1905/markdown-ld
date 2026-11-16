@@ -1,0 +1,171 @@
+'''Experimental bare-reference rendering using public Python-Markdown hooks.'''
+import re
+from dataclasses import dataclass
+from html import escape
+from typing import Iterable, Mapping, Optional, Tuple
+from xml.etree.ElementTree import Element
+
+from .bare import _OPEN, _iter_bare_candidates
+from .labels import LabelCatalog, LabelChoice
+from .namespaces import NamespaceError, NamespaceMap
+
+
+_START = r'(?<![^\s' + re.escape(''.join(sorted(_OPEN))) + r'])(?:[A-Za-z][A-Za-z0-9_-]*)?:'
+_URL = re.compile(r'\b(?:https?://|mailto:|tel:|urn:)[^\s<>\x02\x03]+', re.IGNORECASE)
+
+
+class MarkdownBareError(ValueError):
+    '''A bare reference explicitly requests an unavailable namespace.'''
+
+    def __init__(self, message: str, source: str, spelling: str):
+        self.source = source
+        self.spelling = spelling
+        super().__init__(f'{source}: {spelling!r}: {message}')
+
+
+@dataclass(frozen=True)
+class BareMention:
+    '''An occurrence in rendered-tree order; ordinal is not a source offset.'''
+
+    source: str
+    ordinal: int
+    spelling: str
+    iri: str
+    label: LabelChoice
+
+
+@dataclass(frozen=True)
+class BareDiagnostic:
+    source: str
+    code: str
+    spelling: str
+    message: str
+
+
+@dataclass(frozen=True)
+class BareMarkdown:
+    html: str
+    mentions: Tuple[BareMention, ...]
+    diagnostics: Tuple[BareDiagnostic, ...]
+
+
+def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
+                         labels: Optional[LabelCatalog] = None,
+                         language: Optional[str] = None,
+                         workspace_language: Optional[str] = None,
+                         extensions: Iterable[str] = (),
+                         extension_configs: Optional[Mapping[str, dict]] = None) -> BareMarkdown:
+    '''Render bare IDs using a pre-collected catalogue, without asserting triples.
+
+    This separate prototype does not expand labelled links or discover document
+    metadata. Caller-selected extensions define Markdown syntax. Documents with
+    inline raw HTML retain baseline rendering and produce a diagnostic.
+    Original-file ranges and analysis/render replay remain unimplemented.
+    '''
+    if not isinstance(text, str):
+        raise TypeError('text must be a string snapshot')
+    if not isinstance(namespaces, NamespaceMap):
+        raise TypeError('namespaces must be a NamespaceMap')
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError('source must be a nonempty string identifier')
+    if labels is None:
+        labels = LabelCatalog()
+    if not isinstance(labels, LabelCatalog):
+        raise TypeError('labels must be a LabelCatalog')
+
+    import markdown
+    from markdown.extensions.attr_list import AttrListTreeprocessor
+    from markdown.inlinepatterns import HtmlInlineProcessor, InlineProcessor
+    from markdown.treeprocessors import Treeprocessor
+    from markdown.util import AtomicString, INLINE_PLACEHOLDER_RE
+
+    profile = tuple(extensions)
+    converter = markdown.Markdown(extensions=[*profile, 'attr_list'],
+                                  extension_configs=dict(extension_configs or {}))
+    # The semantic escape also works without PyMdown's extra escape support.
+    # Copy the list so ordinary Markdown instances keep their existing dialect.
+    converter.ESCAPED_CHARS = [*converter.ESCAPED_CHARS, ':']
+    attributes = re.compile(AttrListTreeprocessor.BASE_RE)
+    records = {}
+    mentions = []
+    diagnostics = {}
+    inline_html = False
+
+    def diagnose(code, spelling, message):
+        diagnostics[(code, spelling)] = BareDiagnostic(source, code, spelling, message)
+
+    class TrackInlineHtml(HtmlInlineProcessor):
+        def handleMatch(self, match, data):
+            nonlocal inline_html
+            result = super().handleMatch(match, data)
+            if result[0] is not None:
+                inline_html = True
+            return result
+
+    class BareProcessor(InlineProcessor):
+        ANCESTOR_EXCLUDES = ('a', 'img', 'code', 'pre', 'script', 'style', 'span')
+
+        def handleMatch(self, match, data):
+            if inline_html:
+                return None, None, None
+            candidate = next(_iter_bare_candidates(
+                data, source='<inline buffer>', start=match.start(), end=len(data)), None)
+            if candidate is None or candidate.start != match.start() or candidate.escaped:
+                return None, None, None
+            # Entity/escape placeholders can occur inside a URL. Preserve their
+            # width while preventing them from falsely terminating its range.
+            url_text = INLINE_PLACEHOLDER_RE.sub(lambda item: 'x' * len(item.group()), data)
+            if (any(item.start() <= candidate.start < item.end() for item in _URL.finditer(url_text))
+                    or any(item.start() <= candidate.start < item.end()
+                           for item in attributes.finditer(data))):
+                return None, None, None
+            prefix = candidate.spelling.partition(':')[0]
+            if prefix and prefix not in namespaces.bindings:
+                diagnose('unknown_prefix', candidate.spelling, f'undefined prefix {prefix!r}')
+                return None, None, None
+            try:
+                iri = namespaces.expand(candidate.spelling)
+            except NamespaceError as error:
+                raise MarkdownBareError(str(error), source, candidate.spelling) from error
+            label = labels.resolve(iri, candidate.spelling, language, workspace_language)
+            if label.ambiguous:
+                diagnose('ambiguous_label', candidate.spelling,
+                         'multiple display labels; retaining the authored identifier')
+            node = Element('span')
+            node.text = AtomicString(escape(label.text, quote=False))
+            records[node] = (candidate.spelling, iri, label)
+            return node, candidate.start, candidate.end
+
+    class CollectMentions(Treeprocessor):
+        def run(self, root):
+            for node in root.iter():
+                if node in records:
+                    spelling, iri, label = records[node]
+                    mentions.append(BareMention(source, len(mentions) + 1, spelling, iri, label))
+
+    patterns = converter.inlinePatterns
+    if type(patterns['html']) is not HtmlInlineProcessor:
+        raise ValueError('unsupported Markdown HTML processor for bare references')
+    patterns.register(TrackInlineHtml(patterns['html'].pattern, converter), 'html', 90)
+    # The early pass preserves underscores belonging to an identifier. The late
+    # pass sees text exposed by emphasis. Escapes and protected contexts run first.
+    patterns.register(BareProcessor(_START, converter), 'bare_early', 72)
+    patterns.register(BareProcessor(_START, converter), 'bare_late', 40)
+    early = patterns.get_index_for_name('bare_early')
+    late = patterns.get_index_for_name('bare_late')
+    protected = ('backtick', 'escape', 'reference', 'link', 'image_link', 'image_reference',
+                 'short_reference', 'short_image_ref', 'autolink', 'automail', 'html', 'entity',
+                 'arithmatex-inline', 'emoji')
+    if (any(patterns.get_index_for_name(name) >= early for name in protected if name in patterns)
+            or any(not early < patterns.get_index_for_name(name) < late
+                   for name in ('em_strong', 'em_strong2'))):
+        raise ValueError('unsupported Markdown inline-processor order for bare references')
+    converter.treeprocessors.register(CollectMentions(converter), 'bare_mentions', -2)
+    html = converter.convert(text)
+    if inline_html:
+        baseline = markdown.Markdown(extensions=[*profile, 'attr_list'],
+                                     extension_configs=dict(extension_configs or {})).convert(text)
+        diagnostic = BareDiagnostic(source, 'raw_html', '',
+                                    'inline raw HTML is unsupported; bare references remain literal')
+        return BareMarkdown(baseline, (), (diagnostic,))
+    return BareMarkdown(html, tuple(mentions), tuple(diagnostics[key] for key in sorted(diagnostics)))

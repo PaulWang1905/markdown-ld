@@ -51,7 +51,11 @@ def scan_bare_candidates(text: str, *, source: str, start: int,
     if not 0 <= start <= end <= len(text):
         raise ValueError('source span must satisfy 0 <= start <= end <= len(text)')
 
-    candidates = []
+    return tuple(_iter_bare_candidates(text, source=source, start=start, end=end))
+
+
+def _iter_bare_candidates(text, *, source, start, end):
+    '''Also serve parser-buffer matching; those offsets must stay internal.'''
     position = start
     while position < end:
         if (position != start and not text[position - 1].isspace()
@@ -82,6 +86,5 @@ def scan_bare_candidates(text: str, *, source: str, start: int,
             stop -= 1
         local = text[match.end():stop]
         if _valid_local_name(local):
-            candidates.append(BareCandidate(source, token_start, stop, prefix + ':' + local,
-                                            bool(match.group('escape'))))
-    return tuple(candidates)
+            yield BareCandidate(source, token_start, stop, prefix + ':' + local,
+                                bool(match.group('escape')))
