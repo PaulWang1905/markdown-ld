@@ -4,9 +4,35 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Iterable, Optional, Tuple, Union
 
+from .bare import scan_bare_candidates
 from .namespaces import NamespaceMap
 from .relations import RelationDefinition, RelationRegistry
 from .statements import AssertionOccurrence, IriTriple
+
+
+@dataclass(frozen=True)
+class ReferenceOrigin:
+    '''Parser-supplied kind and identifier spelling, not a Markdown source slice.
+
+    Bare spelling is the exact unescaped compact token. Link spelling is the
+    parser-decoded destination, including for reference-style links. Namespace
+    resolution and correspondence to an IRI remain the adapter's responsibility.
+    '''
+
+    kind: str
+    spelling: str
+
+    def __post_init__(self) -> None:
+        if self.kind not in ('bare', 'link'):
+            raise ValueError('reference origin kind must be bare or link')
+        if not isinstance(self.spelling, str) or not self.spelling.strip():
+            raise ValueError('origin spelling must be a nonempty string')
+        if self.kind == 'bare':
+            tokens = scan_bare_candidates(self.spelling, source='<reference-origin>',
+                                          start=0, end=len(self.spelling))
+            if (len(tokens) != 1 or tokens[0].escaped or tokens[0].start != 0
+                    or tokens[0].end != len(self.spelling)):
+                raise ValueError('bare origin requires exactly one unescaped compact identifier')
 
 
 @dataclass(frozen=True)
@@ -15,11 +41,14 @@ class SentenceReference:
 
     The adapter supplies a bare identifier's spelling or an eligible link's
     visible text. Only an explicitly marked link may have role 'predicate'.
+    origin is optional for existing caller-supplied sequences; missing origin
+    must never be inferred from text or treated as an automatic-label slot.
     '''
 
     iri: str
     text: str
     role: str = 'entity'
+    origin: Optional[ReferenceOrigin] = None
 
     def __post_init__(self) -> None:
         NamespaceMap().expand(self.iri)
@@ -27,6 +56,12 @@ class SentenceReference:
             raise ValueError('reference text must be a nonempty string')
         if self.role not in ('entity', 'predicate'):
             raise ValueError('reference role must be entity or predicate')
+        if self.origin is not None:
+            if not isinstance(self.origin, ReferenceOrigin):
+                raise TypeError('origin must be a ReferenceOrigin or None')
+            if self.origin.kind == 'bare' and (
+                    self.role != 'entity' or self.text != self.origin.spelling):
+                raise ValueError('bare references require entity role and unchanged token text')
 
 
 @dataclass(frozen=True)

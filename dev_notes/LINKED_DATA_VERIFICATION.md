@@ -1,10 +1,119 @@
 # Linked data verification report
 
-Latest review: checkpoint 18, 2026-11-16. Current changes follow checkpoint 17,
-committed by the owner as `dfdda3b`, and are ready for owner review. Earlier
+Latest review: checkpoint 19, 2026-11-16. Current changes follow checkpoint 18,
+committed by the owner as `fc0deda`, and are ready for owner review. Earlier
 reports below retain their results and test counts at those checkpoints.
 
+## Checkpoint 19 reference origin through sentence analysis
+
+The [sentence model](../oxie_linked_data/sentences.py) now carries an optional,
+immutable `ReferenceOrigin(kind, spelling)`. The
+[Markdown projection](../oxie_linked_data/python_markdown_sentences.py) sets it
+using existing parser records. `bare` retains the unescaped compact token;
+`link` retains the parser-decoded destination, separately from visible wording.
+Origin survives segmentation and document analysis on the same reference objects.
+
+This addresses the checkpoint 18 integration constraint: `:felix` and
+`[:felix](:felix)` have identical semantic identity and visible text but now have
+distinct origins. The new
+[`select_reference_label` helper](../oxie_linked_data/sentence_labels.py) routes
+only confirmed bare references to automatic display selection. Explicit links,
+predicates, and references with unknown origin return `None`, meaning preserve
+authored content without consulting the catalogue.
+
+### Model and compatibility checks
+
+Bare origin requires one complete unescaped compact token. A bare reference
+must retain entity role and exactly that token as its source text. Generated
+labels cannot replace it in the matching input. Link wording and destination
+remain independent, and both entity and predicate links retain `link` origin.
+Namespace resolution and correspondence to the expanded IRI remain the adapter's
+responsibility; origin itself does not resolve namespaces.
+
+Existing two/three-argument `SentenceReference` constructors remain valid with
+`origin=None`. Full value equality/hash now includes origin; unknown origin is
+distinct from parser-supplied origin. One existing projection test expectation
+was updated to include the new metadata. The matcher's grammar, identity, and
+provenance outputs are unchanged. Existing reference renderers remain unchanged.
+
+Link spelling is a decoded destination, not a Markdown source slice: reference
+definition keys, character-reference spelling, emphasis markup, and original-file
+positions are not reconstructed. The projection still does not supply a complete
+renderable tree. This limitation is explicit in the API documentation and notes.
+
+### Verification results
+
+| Check | Result |
+|---|---|
+| Previous repository suite | 726 tests |
+| New reference-origin tests | 41 tests pass |
+| Complete current-environment suite | 767 tests pass |
+| Complete older-environment suite | 767 tests pass |
+| Selected fault-injection checks | All 10 faults detected in temporary copies |
+| Isolated origin model and label selection | Pass without Oxie or third-party packages |
+| Changed Python files | Python 3.9 grammar and whitespace checks pass |
+| Documented checkpoint 19 example | Executes successfully |
+| Generator source, templates, and dependency bounds | Unchanged |
+
+Both runtime environments use Python 3.12.14 and PyYAML 6.0.3. The current
+combination is Markdown 3.10.3, PyMdown 11.0.1, and Pygments 2.20.0; the older
+combination is Markdown 3.6, PyMdown 10.0, and Pygments 2.17.0. Python 3.9 was
+checked for syntax only. Other dependency combinations were not tested.
+
+The [41 tests](../tests/test_linked_data_reference_origins.py) comprise 11 model,
+15 projection, 6 segmentation/analysis, and 9 selection/integration tests.
+Key authoring forms run under minimal and Oxie default profiles. Fixtures cover
+identical visible text, compact aliases, inline/full/collapsed/short links,
+reference-style predicates, full IRIs with escaped ampersands, character-reference
+decoding, and simple emphasis. Unknown/ordinary links, protected content, escaped
+or encoded bare lookalikes, and raw HTML retain their existing refusal behavior.
+Altered rendered span text cannot change bare spelling or origin.
+
+Downstream tests verify object identity through segmentation, unchanged triples
+and rule provenance, origin retained for rejected/excluded content, and namespace
+rebinding that changes IRI without changing spelling. Selection tests verify no
+lookup for authored/unknown origins, no substitution of predicate wording,
+language precedence, alias-preserving fallback, and later titles that rename only
+bare occurrences. The helper does not itself establish sentence eligibility.
+
+Ten deliberate faults caused targeted assertion failures: dropping bare origin,
+misclassifying links as bare, substituting expanded IRIs for source spelling,
+using serialized HTML destinations, accepting invalid compact origins, allowing
+modified bare source text, promoting bare references to predicates, selecting
+labels for links, guessing unknown origin, and dropping origins during
+segmentation. Faults ran only in disposable copies; these are selected checks,
+not exhaustive mutation or branch coverage.
+
+### Run these checks
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_reference_origins.py' -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+Expected results: 41 tests and 767 tests respectively, both ending in `OK`.
+The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
+suite. Logs: `/tmp/oxie-step19-focused.log`, `/tmp/oxie-step19-tests.log`,
+`/tmp/oxie-step19-minimum-tests.log`, and `/tmp/oxie-step19-mutations.log`.
+The disposable fault-check script is `/tmp/oxie-step19-mutations.py`.
+
+### Scope and next step
+
+The [runnable example](LINKED_DATA_IMPLEMENTATION.md#checkpoint-19-reference-origin-through-sentence-analysis)
+selects labels for bare subjects/objects and leaves explicitly labelled links
+alone, while retaining two occurrences of the same fact. No generated display
+text enters matching or label collection.
+
+Next is an isolated sentence-rendering prototype that retains original Markdown
+nodes and applies approved bare-label choices. This checkpoint supplies the
+origin gate, not HTML output, RDFa spans, graph export, original-file mapping,
+or site activation. Generator behavior is unchanged, so the real-consumer old/new
+build comparison is not triggered. No commit was made; this checkpoint is ready
+for owner review.
+
 ## Checkpoint 18 controlled sentence display labels
+
+Historical verification for the implementation committed as `fc0deda`.
 
 The new [sentence label module](../oxie_linked_data/sentence_labels.py) selects
 plain display text for a known bare entity slot. Its 81-line implementation
@@ -66,14 +175,15 @@ precedence, losing ambiguity diagnostics, accepting invalid fallback tokens,
 discarding the rejected choice, and replacing compact fallback text with the
 expanded IRI. These selected checks are not exhaustive mutation or branch coverage.
 
-### Run these checks
+### Checkpoint 18 reproduction commands
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_sentence_labels.py' -v
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Expected results: 41 tests and 726 tests respectively, both ending in `OK`.
+At checkpoint 18 these ran 41 tests and 726 tests respectively, both ending in
+`OK`. See the current checkpoint above for the updated full-suite count.
 The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
 suite. Logs: `/tmp/oxie-step18-focused.log`, `/tmp/oxie-step18-tests.log`,
 `/tmp/oxie-step18-minimum-tests.log`, and `/tmp/oxie-step18-mutations.log`.

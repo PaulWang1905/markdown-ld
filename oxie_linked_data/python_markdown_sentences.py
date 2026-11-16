@@ -8,7 +8,7 @@ from .labels import LabelCatalog
 from .namespaces import NamespaceMap
 from .python_markdown import LinkDiagnostic, _install_link_processors
 from .python_markdown_bare import BareDiagnostic, _install_bare_processors
-from .sentences import SentencePart, SentenceReference, UnsupportedInline
+from .sentences import ReferenceOrigin, SentencePart, SentenceReference, UnsupportedInline
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,8 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
     No catalogue labels, HTML output, file access, or assertions are produced.
     Raw HTML disables the whole projection; marked predicates then fail rather
     than disappear. Custom parser profiles require their own compatibility tests.
+    Reference origins preserve bare/link kind and token/decoded-destination
+    spelling. They do not retain authored nodes or original Markdown offsets.
     '''
     if not isinstance(text, str):
         raise TypeError('text must be a string snapshot')
@@ -142,10 +144,12 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
                 return [UnsupportedInline('link_label')]
             if predicate:
                 represented_predicates.add(node)
-            return [SentenceReference(mention.iri, wording, 'predicate' if predicate else 'entity')]
+            return [SentenceReference(mention.iri, wording, 'predicate' if predicate else 'entity',
+                                      ReferenceOrigin('link', mention.destination))]
         if node in bare.mentions:
             mention = bare.mentions[node]
-            return [SentenceReference(mention.iri, mention.spelling)]
+            return [SentenceReference(mention.iri, mention.spelling,
+                                      origin=ReferenceOrigin('bare', mention.spelling))]
         return [UnsupportedInline('ordinary_link' if node.tag == 'a' else node.tag)]
 
     def text_parts(value):

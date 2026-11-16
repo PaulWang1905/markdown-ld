@@ -18,7 +18,7 @@ from oxie_linked_data.python_markdown_sentences import (
     SentenceProjectionError, project_sentence_inputs,
 )
 from oxie_linked_data.sentences import (
-    SentenceError, SentenceReference, UnsupportedInline, match_sentence,
+    ReferenceOrigin, SentenceError, SentenceReference, UnsupportedInline, match_sentence,
 )
 from oxie_linked_data.statements import IriTriple
 
@@ -66,8 +66,12 @@ class TestMarkdownSentenceProjection(unittest.TestCase):
                 self.assertEqual(len(result.containers), 1)
                 item = result.containers[0]
                 self.assertEqual((item.source, item.ordinal, item.context), ('cat.md', 1, 'paragraph'))
-                self.assertEqual(item.parts, (SentenceReference(BASE + 'felix', ':felix'),
-                                             ' is in ', SentenceReference(BASE + 'garden', ':garden'), '.'))
+                self.assertEqual(item.parts, (
+                    SentenceReference(BASE + 'felix', ':felix', origin=ReferenceOrigin('bare', ':felix')),
+                    ' is in ',
+                    SentenceReference(BASE + 'garden', ':garden', origin=ReferenceOrigin('bare', ':garden')),
+                    '.',
+                ))
                 self.assertEqual(triples(result), (TRIPLE,))
                 self.assertEqual(result.diagnostics, ())
 

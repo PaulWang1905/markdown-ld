@@ -5,7 +5,7 @@ from typing import Optional
 from .bare import scan_bare_candidates
 from .labels import LabelCatalog, LabelChoice
 from .namespaces import NamespaceMap
-from .sentences import _entity_text
+from .sentences import SentenceReference, _entity_text
 
 
 SENTENCE_LABEL_PROFILE = 'controlled-entity-labels-v1'
@@ -79,3 +79,23 @@ def select_sentence_label(iri: str, spelling: str, *, labels: LabelCatalog,
             'unsupported_sentence_label',
             'display label is outside the controlled entity-slot alphabet; retaining the authored identifier')
     return SentenceLabel(iri, spelling, text, selection, diagnostic)
+
+
+def select_reference_label(reference: SentenceReference, *, labels: LabelCatalog,
+                           language: Optional[str] = None,
+                           workspace_language: Optional[str] = None) -> Optional[SentenceLabel]:
+    '''Select only for a reference explicitly identified as a bare entity.
+
+    None means retain authored content: links, predicates, and references with
+    unknown origin do not consult the catalogue or use language settings. This
+    is display selection only; it does not establish sentence eligibility or
+    provide the original nodes needed to render authored content faithfully.
+    '''
+    if not isinstance(reference, SentenceReference):
+        raise TypeError('reference must be a SentenceReference')
+    if not isinstance(labels, LabelCatalog):
+        raise TypeError('labels must be a LabelCatalog')
+    if reference.origin is None or reference.origin.kind != 'bare':
+        return None
+    return select_sentence_label(reference.iri, reference.origin.spelling, labels=labels,
+                                  language=language, workspace_language=workspace_language)
