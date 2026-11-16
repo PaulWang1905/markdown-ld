@@ -82,15 +82,18 @@ def _semantic(destination, namespaces):
     return destination.startswith(':') or bool(colon and prefix in namespaces.bindings)
 
 
-def _resolve_link(original, destination, classes, namespaces, source, index):
-    if 'predicate' in classes:
+def _resolve_link(original, destination, classes, namespaces, source, index, *,
+                  allow_predicates=False):
+    if 'predicate' in classes and not allow_predicates:
         raise MarkdownLinkError('predicate markers require sentence extraction, '
                                 'which this adapter does not implement', source, index)
+    if 'predicate' in classes and classes.intersection(('entity', 'ordinary')):
+        raise MarkdownLinkError('predicate marker conflicts with entity or ordinary', source, index)
     if {'ordinary', 'entity'} <= classes:
         raise MarkdownLinkError('ordinary and entity markers conflict', source, index)
     if 'ordinary' in classes:
         return None, None
-    explicit = 'entity' in classes
+    explicit = 'entity' in classes or 'predicate' in classes
     if original != destination and (
             explicit or _semantic(original, namespaces) or _semantic(destination, namespaces)):
         raise MarkdownLinkError('attribute list changed a semantic link destination', source, index)
@@ -134,7 +137,7 @@ def render_link_mentions(text: str, namespaces: NamespaceMap, *, source: str,
     return MarkdownLinks(html, tuple(state.mentions.values()), tuple(state.diagnostics))
 
 
-def _install_link_processors(converter, namespaces, source):
+def _install_link_processors(converter, namespaces, source, *, allow_predicates=False):
     '''Attach one conversion's link handlers and return their state.'''
     from markdown.treeprocessors import Treeprocessor
 
@@ -154,9 +157,13 @@ def _install_link_processors(converter, namespaces, source):
                     raise MarkdownLinkError('link was introduced after destination capture',
                                             source, index)
                 destination = unescape(element.get('href', ''))
-                classes = set(element.get('class', '').split())
+                markers = element.get('class', '').split()
+                if allow_predicates and markers.count('predicate') > 1:
+                    raise MarkdownLinkError('expected exactly one predicate marker', source, index)
+                classes = set(markers)
                 mention, diagnostic = _resolve_link(
-                    original_destinations[element], destination, classes, namespaces, source, index)
+                    original_destinations[element], destination, classes, namespaces, source, index,
+                    allow_predicates=allow_predicates)
                 if mention is not None:
                     # Python-Markdown preserves existing entity references during
                     # serialization. Escape literal ampersands first so the HTML

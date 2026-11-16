@@ -1,10 +1,118 @@
 # Linked data verification report
 
-Latest review: checkpoint 14, 2026-11-16. Current changes follow checkpoint 13,
-committed by the owner as `a30d5f5`, and are ready for owner review. Earlier
+Latest review: checkpoint 15, 2026-11-16. Current changes follow checkpoint 14,
+committed by the owner as `c46e9cf`, and are ready for owner review. Earlier
 reports below retain their results and test counts at those checkpoints.
 
+## Checkpoint 15 Markdown sentence inputs
+
+The new [projection adapter](../oxie_linked_data/python_markdown_sentences.py)
+turns original Markdown body text into immutable `SentenceContainer` records.
+Each contains its context, source ID, projection ordinal, and a sequence of
+text, resolved references, and protected-node barriers. This supplies the
+checkpoint 14 matcher without generating labels or publishing HTML/assertions.
+A complete single-sentence container can now be projected and matched to a
+triple; the [implementation example](LINKED_DATA_IMPLEMENTATION.md#checkpoint-15-project-markdown-into-sentence-inputs)
+demonstrates this for bare and marked authoring forms.
+
+The existing link resolver gains a private predicate opt-in used only by this
+adapter. Public reference renderers keep their earlier rejection of predicate
+markers. Shared namespace, destination-override, and bare-reference rules remain
+in use. Body projection omits the standard `meta` extension, snapshots nested
+settings, and constructs fresh named extensions for each conversion.
+
+Paragraphs and list runs stay separate; nested lists retain quote ancestry.
+Headings and table cells retain ineligible contexts. Code, math, images,
+ordinary links, hard breaks, unsupported wrappers, and unknown parser
+placeholders cannot be flattened away to create a matching sentence. Fenced
+code does not disable independent prose. Raw HTML conservatively disables the
+whole projection with a diagnostic; parsed marked predicates then fail.
+
+### Verification results
+
+| Check | Result |
+|---|---|
+| Previous repository suite | 530 tests |
+| New adapter tests | 59 tests pass |
+| Complete current-environment suite | 589 tests pass |
+| Complete older-environment suite | 589 tests pass |
+| Selected fault-injection checks | All 11 faults detected in temporary copies |
+| Independent module import | Pass without loading Oxie, Markdown, YAML, or RDF libraries |
+| Changed Python files | Python 3.9 grammar and whitespace checks pass |
+| Generator source, templates, and dependency bounds | Unchanged |
+
+Both runtime environments use Python 3.12.14 and PyYAML 6.0.3. The current
+combination is Markdown 3.10.3, PyMdown 11.0.1, and Pygments 2.20.0; the older
+combination is Markdown 3.6, PyMdown 10.0, and Pygments 2.17.0. Python 3.9 was
+checked for syntax only. These results cover two dependency combinations.
+
+The [59 tests](../tests/test_linked_data_markdown_sentences.py) comprise 13
+projection, 18 container/protection, 8 escape/HTML, 12 explicit-markup, and 8
+configuration tests. Key authoring forms are exercised with both minimal
+Markdown and Oxie's default extension profile. Tests compose projection with
+the real sentence matcher to check actual triple identities and refusals.
+
+### Findings resolved during verification
+
+Python-Markdown can overwrite a previous `.predicate` class with a later
+`class=ordinary` or `class=entity`. The adapter now tracks authored role
+declarations while applying attributes and rejects overwrites, hidden conflicts,
+and duplicate predicate roles. Parsed RDFa attributes are rejected explicitly
+until a dedicated statement adapter can interpret them; they cannot be ignored
+while controlled matching assigns a different relationship.
+
+Initial test expectations were also corrected to match the parser contract:
+an unmarked ontology link is an entity reference; a marked candidate missing
+semantic endpoint roles raises an error; attribute-looking literal text is not
+necessarily parsed markup; and backslash followed by a newline stays literal
+in the tested profiles. The supported two-space hard break becomes a barrier.
+
+Eleven selected faults were caught by targeted assertion failures: losing quote
+ancestry, flattening unsupported markup, using generated labels as source,
+discarding inline tails, treating headings/cells as paragraphs, erasing predicate
+roles through attributes, ignoring raw HTML fallback, re-enabling body metadata
+parsing, permitting predicates in legacy renderers, sharing nested settings,
+and ignoring explicit RDFa attributes. These are selected fault checks, not
+exhaustive mutation or branch coverage.
+
+Existing generator tests pass. Generator behavior is unchanged, so this
+checkpoint does not trigger the real-consumer old/new build comparison.
+
+### Run these checks
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_markdown_sentences.py' -v
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+Expected results: 59 tests and 589 tests respectively, both ending in `OK`.
+The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
+suite. Final logs: `/tmp/oxie-step15-focused.log`, `/tmp/oxie-step15-tests.log`,
+`/tmp/oxie-step15-minimum-tests.log`, and `/tmp/oxie-step15-mutations.log`.
+The temporary fault-check script is `/tmp/oxie-step15-mutations.py`.
+
+### Remaining boundary
+
+Containers are not segmented sentences. Multiple sentences in one paragraph
+remain one sequence and cannot pass the whole-sentence matcher. Ordinals are
+projection-local container IDs, not original-file ranges. Protected content is
+represented by barriers, not a complete renderable AST. Custom extensions need
+separate compatibility checks.
+
+Simple emphasis inside a reference label is supported; emphasis wrapping roles
+or relation phrases remains a barrier. The matcher's conservative entity-text
+alphabet still applies. Only parser-recognized predicate markers gain a role;
+unparsed annotation-looking text remains prose. Parsed RDFa attributes are all
+outside this adapter's profile, including ordinary-link `rel` uses.
+
+The adapter returns no assertions itself. `compile_references` still rejects
+sentence modes; existing rendering APIs still reject `.predicate`. Sentence
+segmentation, source mapping, safe automatic display labels, RDFa rendering and
+annotation interpretation, RDF export, and site activation remain future work.
+
 ## Checkpoint 14 controlled sentence matching
+
+Historical verification for the implementation committed as `c46e9cf`.
 
 The new [sentence module](../oxie_linked_data/sentences.py) matches complete
 inline sequences against the two controlled forms. It accepts plain text,
@@ -71,14 +179,15 @@ checks, not exhaustive mutation or branch coverage. Existing generator tests
 pass; generator behavior is unchanged, so the real-consumer build comparison
 is not triggered by this checkpoint.
 
-### Run these checks
+### Checkpoint 14 reproduction commands
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -p 'test_linked_data_sentences.py' -v
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Expected results: 47 tests and 530 tests respectively, both ending in `OK`.
+At checkpoint 14 these ran 47 tests and 530 tests respectively, both ending in
+`OK`. See the current checkpoint above for the updated full-suite count.
 The older environment used `/tmp/oxie-step5-minimum/bin/python` for the full
 suite. Logs: `/tmp/oxie-step14-focused.log`, `/tmp/oxie-step14-tests.log`,
 `/tmp/oxie-step14-minimum-tests.log`, and `/tmp/oxie-step14-mutations.log`.
