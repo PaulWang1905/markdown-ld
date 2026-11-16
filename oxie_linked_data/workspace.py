@@ -1,0 +1,192 @@
+'''Load namespace and display-label declarations from an explicit YAML snapshot.'''
+import re
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+from .labels import LabelCandidate, LabelKind
+from .namespaces import NamespaceError, NamespaceMap
+
+
+_YAML = 'tag:yaml.org,2002:'
+# Initial display-language profile: language, optional script, optional region.
+# This checks structure, not registration in the IANA language-subtag registry.
+_LANGUAGE = re.compile(r'[A-Za-z]{2,8}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?')
+
+
+class WorkspaceError(ValueError):
+    '''Invalid workspace input, with a one-based source location and field.'''
+
+    def __init__(self, message: str, source: str, line: int, column: int,
+                 field: str = 'workspace'):
+        self.source = source
+        self.line = line
+        self.column = column
+        self.field = field
+        super().__init__(f'{source}:{line}:{column}: {field}: {message}')
+
+
+@dataclass(frozen=True)
+class WorkspaceTerm:
+    '''A resolved catalogue entry; labels declare display text, never RDF facts.'''
+
+    iri: str
+    labels: Tuple[LabelCandidate, ...]
+    source: str
+
+
+@dataclass(frozen=True)
+class Workspace:
+    '''Validated workspace snapshot; loading it does not activate any document.'''
+
+    namespaces: NamespaceMap
+    language: Optional[str]
+    terms: Tuple[WorkspaceTerm, ...]
+
+    @property
+    def labels(self) -> Tuple[LabelCandidate, ...]:
+        return tuple(label for term in self.terms for label in term.labels)
+
+
+class _Reader:
+    '''Inspect YAML nodes before duplicate keys or source marks can be lost.'''
+
+    def __init__(self, source):
+        self.source = source
+
+    def location(self, node):
+        return f'{self.source}:{node.start_mark.line + 1}:{node.start_mark.column + 1}'
+
+    def fail(self, node, field, message):
+        mark = node.start_mark if node is not None else None
+        raise WorkspaceError(message, self.source,
+                             mark.line + 1 if mark else 1,
+                             mark.column + 1 if mark else 1, field)
+
+    def string(self, node, field, allow_empty=False):
+        if node.id != 'scalar' or node.tag != _YAML + 'str':
+            self.fail(node, field, 'expected a string; quote YAML-sensitive values')
+        if not allow_empty and not node.value.strip():
+            self.fail(node, field, 'expected a nonempty string')
+        return node.value
+
+    def mapping(self, node, field):
+        if node is None or node.id != 'mapping' or node.tag != _YAML + 'map':
+            self.fail(node, field, 'expected a mapping')
+        seen = {}
+        for key, value in node.value:
+            name = self.string(key, field, allow_empty=True)
+            if name in seen:
+                self.fail(key, field, f'duplicate key {name!r}; first at {seen[name]}')
+            seen[name] = self.location(key)
+        return node.value
+
+    def fields(self, node, field, allowed):
+        result = {}
+        for key, value in self.mapping(node, field):
+            if key.value not in allowed:
+                self.fail(key, field, f'unsupported field {key.value!r}')
+            result[key.value] = value
+        return result
+
+    def language(self, node, field):
+        value = self.string(node, field)
+        if not _LANGUAGE.fullmatch(value):
+            self.fail(node, field, 'expected language[-Script][-REGION], e.g. en or zh-Hant-TW')
+        return value.lower()
+
+
+def _read_terms(reader, node, namespaces):
+    terms = []
+    seen_iris = {}
+    for key, value in reader.mapping(node, 'terms'):
+        field = f'terms[{key.value!r}]'
+        try:
+            iri = namespaces.expand(key.value)
+        except NamespaceError as error:
+            reader.fail(key, field, str(error))
+        if iri in seen_iris:
+            reader.fail(key, field, f'duplicate resource {iri!r}; first at {seen_iris[iri]}')
+        seen_iris[iri] = reader.location(key)
+        term = reader.fields(value, field, ('labels',))
+        labels = []
+        seen_languages = {}
+        label_entries = (reader.mapping(term['labels'], field + '.labels')
+                         if 'labels' in term else ())
+        for label_key, label_value in label_entries:
+            label_field = f'{field}.labels[{label_key.value!r}]'
+            tag = reader.language(label_key, label_field)
+            if tag in seen_languages:
+                reader.fail(label_key, label_field,
+                            f'duplicate language {tag!r}; first at {seen_languages[tag]}')
+            seen_languages[tag] = reader.location(label_key)
+            labels.append(LabelCandidate(
+                iri, reader.string(label_value, label_field), tag,
+                LabelKind.PREFERRED, reader.location(label_value)))
+        terms.append(WorkspaceTerm(iri, tuple(labels), reader.location(key)))
+    return tuple(terms)
+
+
+def load_workspace(text: str, *, source: str) -> Workspace:
+    '''Parse version 1 namespaces and labels, without reading files or rendering.
+
+    PyYAML is imported only when this adapter is called. YAML aliases and merge
+    keys are unsupported. Sentence rules and document metadata come in later
+    checkpoints; unsupported fields fail instead of being silently ignored.
+    '''
+    if not isinstance(text, str):
+        raise TypeError('text must be a string snapshot')
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError('source must be a nonempty string identifier')
+
+    import yaml
+
+    class WorkspaceLoader(yaml.SafeLoader):
+        def compose_node(self, parent, index):
+            if self.check_event(yaml.AliasEvent):
+                mark = self.peek_event().start_mark
+                raise WorkspaceError('YAML aliases are unsupported', source,
+                                     mark.line + 1, mark.column + 1)
+            return super().compose_node(parent, index)
+
+    reader = _Reader(source)
+    loader = None
+    try:
+        loader = WorkspaceLoader(text)
+        root = loader.get_single_node()
+        fields = reader.fields(root, 'workspace', ('version', 'language', 'prefixes', 'terms'))
+        version = fields.get('version')
+        if version is None or version.id != 'scalar' or version.tag != _YAML + 'int':
+            reader.fail(version or root, 'version', 'expected integer version 1')
+        try:
+            version_number = loader.construct_object(version)
+        except (ValueError, IndexError):
+            reader.fail(version, 'version', 'expected integer version 1')
+        if version_number != 1:
+            reader.fail(version, 'version', f'unsupported version {version_number!r}')
+
+        language = (reader.language(fields['language'], 'language')
+                    if 'language' in fields else None)
+        bindings = {}
+        if 'prefixes' in fields:
+            for key, value in reader.mapping(fields['prefixes'], 'prefixes'):
+                field = f'prefixes[{key.value!r}]'
+                binding = reader.string(value, field)
+                try:
+                    NamespaceMap({key.value: binding})
+                except NamespaceError as error:
+                    reader.fail(key, field, str(error))
+                bindings[key.value] = binding
+        namespaces = NamespaceMap(bindings)
+
+        terms = (_read_terms(reader, fields['terms'], namespaces) if 'terms' in fields else ())
+        return Workspace(namespaces, language, terms)
+    except yaml.YAMLError as error:
+        mark = getattr(error, 'problem_mark', None)
+        position = getattr(error, 'position', 0)
+        line = mark.line + 1 if mark else text.count('\n', 0, position) + 1
+        column = mark.column + 1 if mark else position - text.rfind('\n', 0, position)
+        raise WorkspaceError(getattr(error, 'problem', None) or str(error), source,
+                             line, column) from error
+    finally:
+        if loader is not None:
+            loader.dispose()

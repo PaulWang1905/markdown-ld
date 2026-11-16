@@ -135,10 +135,12 @@ class TestLabelCatalog(unittest.TestCase):
 import sys
 sys.path.insert(0, sys.argv[1])
 from oxie_linked_data import LabelCatalog, NamespaceMap
+from oxie_linked_data.workspace import load_workspace
 iri = NamespaceMap({'': 'https://example.org/#'}).expand(':felix')
 assert iri == 'https://example.org/#felix'
 assert LabelCatalog().resolve(iri, ':felix').text == ':felix'
 assert 'oxie' not in sys.modules
+assert 'yaml' not in sys.modules
 '''
             result = subprocess.run(
                 [sys.executable, '-I', '-S', '-B', '-c', script, directory],
