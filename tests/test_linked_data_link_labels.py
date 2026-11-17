@@ -10,7 +10,7 @@ from markdown.extensions import Extension
 from markdown.inlinepatterns import HtmlInlineProcessor
 from markdown.extensions.md_in_html import MarkdownInHtmlProcessor
 
-from oxie.config import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
+from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
 from oxie_linked_data import LabelCandidate, LabelCatalog, LabelKind, NamespaceMap
 from oxie_linked_data.collection import collect_labels
 from oxie_linked_data.metadata import load_document_metadata

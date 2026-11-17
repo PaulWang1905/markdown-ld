@@ -367,7 +367,7 @@ class TestSegmentMatchingBoundary(unittest.TestCase):
 
 class TestSegmentationMarkdownIntegration(unittest.TestCase):
     def project(self, text, profile='default'):
-        from oxie.config import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
+        from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
         from oxie_linked_data.python_markdown_sentences import project_sentence_inputs
         options = (dict(extensions=DEFAULT_MARKDOWN_EXTENSIONS,
                         extension_configs=DEFAULT_MARKDOWN_EXTENSION_CONFIGS)

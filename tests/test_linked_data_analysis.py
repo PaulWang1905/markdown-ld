@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import markdown
 
-from oxie.config import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
+from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
 from oxie_linked_data.analysis import (
     StatementAnalysisError, StatementDiagnostic, analyze_statements,
 )

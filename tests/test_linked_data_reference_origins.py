@@ -29,7 +29,7 @@ def project(text, profile='default', **options):
     from oxie_linked_data.python_markdown_sentences import project_sentence_inputs
     settings = dict(source='cats.md', namespaces=NAMES)
     if profile == 'default':
-        from oxie.config import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
+        from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
         settings.update(extensions=DEFAULT_MARKDOWN_EXTENSIONS,
                         extension_configs=DEFAULT_MARKDOWN_EXTENSION_CONFIGS)
     settings.update(options)
