@@ -1,6 +1,5 @@
-'''Experimental statement HTML; automatic labels apply only to accepted claims.'''
-from dataclasses import dataclass
-from html import escape
+'''Render authored statements and references, selecting labels after analysis.'''
+from dataclasses import dataclass, replace
 from typing import Iterable, Mapping, Optional, Tuple
 
 from .analysis import (
@@ -10,6 +9,7 @@ from .collection import collect_labels
 from .compiler import DocumentInput
 from .labels import LabelCatalog
 from .python_markdown import render_link_mentions
+from .python_markdown_bare import BareDiagnostic, BareMention, _escape_label
 from .python_markdown_sentences import ProjectionDiagnostic, _convert_sentence_inputs
 from .segmentation import InlinePosition
 from .sentence_labels import SentenceLabel, select_reference_label
@@ -30,9 +30,18 @@ class RenderedSentenceLabel:
 
 @dataclass(frozen=True)
 class RenderedStatements:
+    '''HTML and unchanged analysis, with separate controlled and general choices.
+
+    labels retains the accepted-statement choices and projection coordinates.
+    reference_labels records other bare occurrences in rendered-tree order;
+    their ordinals count all bare occurrences, including controlled slots, and
+    are not original-file offsets. Neither collection includes authored links.
+    '''
+
     html: str
     analysis: StatementAnalysis
     labels: Tuple[RenderedSentenceLabel, ...] = ()
+    reference_labels: Tuple[BareMention, ...] = ()
 
     @property
     def assertions(self) -> Tuple[AssertionOccurrence, ...]:
@@ -40,11 +49,17 @@ class RenderedStatements:
 
     @property
     def diagnostics(self) -> Tuple[AnalysisDiagnostic, ...]:
+        # General display diagnostics follow the existing bare adapter's
+        # spelling scope; repeated occurrences still have separate label records.
+        ambiguous = sorted({item.spelling for item in self.reference_labels if item.label.ambiguous})
         return (*self.analysis.diagnostics, *(
             StatementDiagnostic(self.analysis.source, item.container_ordinal,
                                 item.label.diagnostic.code, item.label.diagnostic.message,
                                 item.position, item.candidate_ordinal)
-            for item in self.labels if item.label.diagnostic is not None))
+            for item in self.labels if item.label.diagnostic is not None), *(
+            BareDiagnostic(self.analysis.source, 'ambiguous_label', spelling,
+                           'multiple display labels; retaining the authored identifier')
+            for spelling in ambiguous))
 
 
 def render_statements(document: DocumentInput, *, workspace: Optional[Workspace] = None,
@@ -52,10 +67,13 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
                       extension_configs: Optional[Mapping[str, dict]] = None) -> RenderedStatements:
     '''Analyze and render original Markdown using the same parsed reference nodes.
 
-    Only bare references in accepted statements receive controlled display labels.
-    All other wording retains its parsed content, including explicit links and
-    predicate labels. Semantic link destinations still expand normally. This is
-    an isolated prototype, not a replacement for the reference compiler.
+    Bare references in accepted statements receive controlled display labels.
+    Other parser-recognized bare references use normal catalogue choices,
+    including rejected candidates, emphasis, headings, quotes and table cells.
+    This display policy does not make those contexts eligible for assertions.
+    Code, math, escapes, URLs, attributes, images and link wording stay protected
+    by the reference parser. Explicit links and predicate wording retain their
+    authored nodes. Semantic link destinations still expand normally.
 
     Supply a completed catalogue for cross-document/occurrence labels. Otherwise
     only workspace and this document's metadata declarations supply labels; no
@@ -82,10 +100,12 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
         labels = local_labels
     analysis = None
     displays = []
+    reference_displays = []
 
-    def apply_labels(projection, reference_nodes):
+    def apply_labels(projection, reference_nodes, bare_nodes):
         nonlocal analysis
         analysis = _analyze_projection(document.source, metadata, projection)
+        controlled_nodes = set()
         positions = {id(part): InlinePosition(index, 0)
                      for container in projection.containers for index, part in enumerate(container.parts)
                      if isinstance(part, SentenceReference)}
@@ -100,9 +120,17 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
                 if choice is None:
                     continue
                 node = reference_nodes[id(part)]
-                node.text = AtomicString(escape(choice.text, quote=False))
+                controlled_nodes.add(node)
+                node.text = AtomicString(_escape_label(choice.text))
                 displays.append(RenderedSentenceLabel(candidate.container_ordinal, candidate.ordinal,
                                                        positions[id(part)], choice))
+        for node, mention in bare_nodes.items():
+            if node in controlled_nodes:
+                continue
+            choice = labels.resolve(mention.iri, mention.spelling, metadata.language,
+                                    metadata.workspace_language)
+            node.text = AtomicString(_escape_label(choice.text))
+            reference_displays.append(replace(mention, label=choice))
 
     html, projection = _convert_sentence_inputs(
         document.body, metadata.namespaces, source=document.source, extensions=profile,
@@ -113,4 +141,4 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
             'meta', 'markdown.extensions.meta', 'markdown.extensions.meta:MetaExtension'))
         html = render_link_mentions(document.body, metadata.namespaces, source=document.source,
                                     extensions=body_profile, extension_configs=configs).html
-    return RenderedStatements(html, analysis, tuple(displays))
+    return RenderedStatements(html, analysis, tuple(displays), tuple(reference_displays))

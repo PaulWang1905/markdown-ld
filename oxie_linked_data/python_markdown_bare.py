@@ -104,8 +104,14 @@ def _raw_html_diagnostic(source):
                           'inline raw HTML is unsupported; bare references remain literal')
 
 
+def _escape_label(text):
+    '''Escape plain display text, including Markdown's placeholder delimiters.'''
+    return escape(text, quote=False).replace('\x02', '&#2;').replace('\x03', '&#3;')
+
+
 def _install_bare_processors(converter, namespaces, source, labels, language, workspace_language):
     '''Attach one conversion's bare-reference handlers and return their state.'''
+    from markdown import inlinepatterns
     from markdown.extensions.attr_list import AttrListTreeprocessor
     from markdown.inlinepatterns import HtmlInlineProcessor, InlineProcessor
     from markdown.treeprocessors import Treeprocessor
@@ -162,7 +168,7 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
                 diagnose('ambiguous_label', candidate.spelling,
                          'multiple display labels; retaining the authored identifier')
             node = Element('span')
-            node.text = AtomicString(escape(label.text, quote=False))
+            node.text = AtomicString(_escape_label(label.text))
             records[node] = (candidate.spelling, iri, label)
             return node, candidate.start, candidate.end
 
@@ -187,9 +193,14 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
     protected = ('backtick', 'escape', 'reference', 'link', 'image_link', 'image_reference',
                  'short_reference', 'short_image_ref', 'autolink', 'automail', 'html', 'entity',
                  'arithmatex-inline', 'emoji')
+    emphasis = ('em_strong', 'em_strong2')
+    # Markdown 3.11 combines both emphasis handlers into one delimiter processor.
+    # Newer PyMdown can add a second delimiter processor for its inline syntax.
+    if type(patterns['em_strong']) is getattr(inlinepatterns, 'DelimiterProcessor', None):
+        emphasis = ('em_strong',) + tuple(name for name in ('em_strong2', 'delimiter') if name in patterns)
     if (any(patterns.get_index_for_name(name) >= early for name in protected if name in patterns)
             or any(not early < patterns.get_index_for_name(name) < late
-                   for name in ('em_strong', 'em_strong2'))):
+                   for name in emphasis)):
         raise ValueError('unsupported Markdown inline-processor order for bare references')
     converter.treeprocessors.register(CollectMentions(converter), 'bare_mentions', -2)
     return state

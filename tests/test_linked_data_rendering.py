@@ -134,7 +134,7 @@ class TestStatementRendering(unittest.TestCase):
 
     def test_rejected_and_accepted_equal_references_are_not_confused(self):
         result = render(':felix is not in :garden. ' + BARE)
-        self.assertEqual(result.html, '<p><span>:felix</span> is not in <span>:garden</span>. '
+        self.assertEqual(result.html, '<p><span>Felix</span> is not in <span>the garden</span>. '
                          '<span>Felix</span> is in <span>the garden</span>.</p>')
         self.assertEqual([item.ordinal for item in result.assertions], [2])
         self.assertEqual([item.candidate_ordinal for item in result.labels], [2, 2])
@@ -159,16 +159,16 @@ class TestStatementRendering(unittest.TestCase):
         self.assertIn(BARE_HTML, result.html)
         self.assertTrue(result.html.endswith('<p>An ordinary <a href="page.md">link</a>.</p>'))
 
-    def test_marked_mode_does_not_substitute_unmarked_candidates(self):
+    def test_marked_mode_labels_unmarked_candidates_without_asserting_them(self):
         result = render(BARE + ' ' + MARKED, metadata=HEADER.replace('registered_phrases', 'marked'))
-        self.assertIn('<span>:felix</span> is in <span>:garden</span>.', result.html)
-        self.assertEqual(result.html.count('<span>Felix</span>'), 1)
+        self.assertIn('<span>Felix</span> is in <span>the garden</span>.', result.html)
+        self.assertEqual(result.html.count('<span>Felix</span>'), 2)
         self.assertEqual([item.ordinal for item in result.assertions], [2])
 
-    def test_reference_only_documents_expand_links_without_sentence_substitutions(self):
+    def test_reference_only_documents_label_bare_references_and_preserve_links(self):
         header = HEADER.split('  sentence_triples:')[0]
         result = render(':felix and [cat](:felix).', metadata=header)
-        self.assertEqual(result.html, '<p><span>:felix</span> and <a href="' + BASE + 'felix">cat</a>.</p>')
+        self.assertEqual(result.html, '<p><span>Felix</span> and <a href="' + BASE + 'felix">cat</a>.</p>')
         self.assertEqual((result.assertions, result.labels), ((), ()))
 
     def test_ordinary_documents_use_baseline_markdown_even_with_workspace(self):
@@ -403,16 +403,16 @@ class TestRenderingFallbacks(unittest.TestCase):
         self.assertIn(BARE_HTML, result.html)
         self.assertEqual(result.diagnostics, ())
 
-    def test_excluded_contexts_keep_identifiers_without_assertions_or_substitutions(self):
+    def test_contexts_excluded_from_assertions_still_display_reference_labels(self):
         for body in ('# ' + BARE, '> ' + BARE, '| Claim |\n| --- |\n| ' + BARE + ' |'):
             with self.subTest(body=body):
                 result = render(body)
                 self.assertEqual((result.assertions, result.labels), ((), ()))
-                self.assertIn('<span>:felix</span>', result.html)
+                self.assertIn('<span>Felix</span>', result.html)
 
-    def test_mixed_ordinary_sentence_boundary_refusal_keeps_all_prose(self):
+    def test_mixed_ordinary_sentence_boundary_refusal_still_displays_reference_labels(self):
         result = render('Hello. ' + BARE)
-        self.assertEqual(result.html, '<p>Hello. <span>:felix</span> is in <span>:garden</span>.</p>')
+        self.assertEqual(result.html, '<p>Hello. <span>Felix</span> is in <span>the garden</span>.</p>')
         self.assertEqual((result.assertions, result.labels), ((), ()))
         self.assertEqual(result.diagnostics[0].code, 'unsupported_boundary')
 

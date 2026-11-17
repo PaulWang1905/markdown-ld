@@ -33,6 +33,20 @@ def collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
     Inline raw HTML or Markdown-enabled HTML disables learning for the document,
     with a diagnostic; explicit invalid links still fail validation.
     '''
+    return _collect_link_labels(text, namespaces, source=source, language=language,
+                                extensions=extensions, extension_configs=extension_configs)
+
+
+def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
+                         language: Optional[str] = None,
+                         extensions: Iterable[str] = (),
+                         extension_configs: Optional[Mapping[str, dict]] = None,
+                         allow_predicates: bool = False) -> MarkdownLinkLabels:
+    '''Optionally skip predicate wording when preparing sentence-document labels.
+
+    The caller validates document activation. This pass validates link roles and
+    destinations, not sentence grammar; analysis/rendering still checks claims.
+    '''
     if not isinstance(text, str):
         raise TypeError('text must be a string snapshot')
     if not isinstance(namespaces, NamespaceMap):
@@ -43,6 +57,7 @@ def collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
         raise ValueError('language must be a nonempty validated language tag or None')
 
     import markdown
+    from markdown.extensions.attr_list import AttrListTreeprocessor, get_attrs_and_remainder
     from markdown.extensions.md_in_html import MarkdownInHtmlProcessor
     from markdown.inlinepatterns import HtmlInlineProcessor
     from markdown.treeprocessors import Treeprocessor
@@ -52,10 +67,33 @@ def collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
                                   extension_configs=dict(extension_configs or {}))
     # Match render_mentions even without PyMdown's additional escape support.
     converter.ESCAPED_CHARS = [*converter.ESCAPED_CHARS, ':']
-    links = _install_link_processors(converter, namespaces, source)
+    links = _install_link_processors(converter, namespaces, source,
+                                     allow_predicates=allow_predicates)
     entities = {}
     labels = []
     raw_html = False
+    authored_roles = {}
+
+    class TrackPredicateRoles(AttrListTreeprocessor):
+        def assign_attrs(self, node, attrs_string, *, strict=False):
+            attrs, remainder = get_attrs_and_remainder(attrs_string)
+            if not (strict and remainder):
+                roles = authored_roles.setdefault(node, [])
+                roles.extend(marker for key, value in attrs if key in ('.', 'class')
+                             for marker in value.split() if marker in ('predicate', 'entity', 'ordinary'))
+            result = super().assign_attrs(node, attrs_string, strict=strict)
+            roles = authored_roles.get(node, ())
+            final = node.get('class', '').split()
+            if 'predicate' in roles and (
+                    roles.count('predicate') != final.count('predicate')
+                    or any(role in roles and role not in final for role in ('entity', 'ordinary'))):
+                raise ValueError(f'{source}: attribute list overwrote predicate role markers')
+            return result
+
+    if allow_predicates:
+        if type(converter.treeprocessors['attr_list']) is not AttrListTreeprocessor:
+            raise ValueError('unsupported Markdown attribute processor for sentence label collection')
+        converter.treeprocessors.register(TrackPredicateRoles(converter), 'attr_list', 8)
 
     class TrackHtml(HtmlInlineProcessor):
         def handleMatch(self, match, data):
@@ -87,6 +125,8 @@ def collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
                     return
                 mention = links.mentions.get(node)
                 if mention is not None:
+                    if 'predicate' in node.get('class', '').split():
+                        return
                     # Only these descendants have a supported plain-text reading.
                     if any(child.tag not in ('em', 'strong') for child in node.iter()
                            if child is not node):

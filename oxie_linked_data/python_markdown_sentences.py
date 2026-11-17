@@ -66,7 +66,12 @@ def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
 
 def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                              extension_configs=None, on_project=None):
-    '''Private one-conversion hook: validate projection before editing its live nodes.'''
+    '''Private hook with live projected references and all parser-recognized bare nodes.
+
+    The caller validates the projection before editing either set of nodes.
+    Bare nodes also include references inside emphasis and other containers not
+    representable as statement slots. Raw HTML supplies no editable nodes.
+    '''
     if not isinstance(text, str):
         raise TypeError('text must be a string snapshot')
     if not isinstance(namespaces, NamespaceMap):
@@ -191,7 +196,10 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
             projection = MarkdownSentenceInputs(tuple(containers), (
                 *links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics))))
         if on_project is not None:
-            on_project(projection, reference_nodes)
+            if raw_blocks or bare.inline_html:
+                on_project(projection, {}, {})
+            else:
+                on_project(projection, reference_nodes, bare.mentions)
 
     class ProjectContainers(Treeprocessor):
         def run(self, root):

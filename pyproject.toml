@@ -23,5 +23,9 @@ dependencies = ["Markdown>=3.6", "PyYAML>=6.0"]
 [project.optional-dependencies]
 test = ["pymdown-extensions>=10.0", "Pygments>=2.17"]
 
+[dependency-groups]
+# Match the test extra so plain `uv sync` prepares a development environment.
+dev = ["pymdown-extensions>=10.0", "Pygments>=2.17"]
+
 [tool.setuptools]
 packages = ["oxie_linked_data"]
