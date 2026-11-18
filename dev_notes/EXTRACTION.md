@@ -1,5 +1,9 @@
 # Oxield extraction checkpoint
 
+Historical snapshot: packaging was subsequently committed as `6bb60a9`, and
+Oxie cleanup/reset is complete. See [HANDOVER.md](HANDOVER.md) for current status
+and next steps; the pending commit/cleanup instructions below are superseded.
+
 Oxield is a standalone package extracted from Oxie. This checkpoint preserves
 the implemented behavior and makes it independently installable and testable.
 Removing the original copy from Oxie is a separate, subsequent review step.
