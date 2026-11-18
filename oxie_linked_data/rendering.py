@@ -7,8 +7,8 @@ from .analysis import (
 )
 from .collection import collect_labels
 from .compiler import DocumentInput
-from .labels import LabelCatalog
-from .python_markdown import render_link_mentions
+from .labels import LabelCatalog, LabelChoice
+from .python_markdown import ReferenceMention, render_link_mentions
 from .python_markdown_bare import BareDiagnostic, BareMention, _escape_label
 from .python_markdown_sentences import ProjectionDiagnostic, _convert_sentence_inputs
 from .segmentation import InlinePosition
@@ -36,12 +36,16 @@ class RenderedStatements:
     reference_labels records other bare occurrences in rendered-tree order;
     their ordinals count all bare occurrences, including controlled slots, and
     are not original-file offsets. Neither collection includes authored links.
+    mentions includes all semantic bare references and links in tree order;
+    its separate ordinals count both kinds. Bare choices reflect final display
+    text, while labels retains evidence for rejected controlled label choices.
     '''
 
     html: str
     analysis: StatementAnalysis
     labels: Tuple[RenderedSentenceLabel, ...] = ()
     reference_labels: Tuple[BareMention, ...] = ()
+    mentions: Tuple[ReferenceMention, ...] = ()
 
     @property
     def assertions(self) -> Tuple[AssertionOccurrence, ...]:
@@ -101,11 +105,13 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
     analysis = None
     displays = []
     reference_displays = []
+    mentions = []
 
-    def apply_labels(projection, reference_nodes, bare_nodes):
+    def apply_labels(projection, reference_nodes, bare_nodes, reference_mentions):
         nonlocal analysis
         analysis = _analyze_projection(document.source, metadata, projection)
         controlled_nodes = set()
+        choices = {}
         positions = {id(part): InlinePosition(index, 0)
                      for container in projection.containers for index, part in enumerate(container.parts)
                      if isinstance(part, SentenceReference)}
@@ -121,6 +127,7 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
                     continue
                 node = reference_nodes[id(part)]
                 controlled_nodes.add(node)
+                choices[node] = LabelChoice(choice.text, choice.selection.sources, choice.selection.ambiguous)
                 node.text = AtomicString(_escape_label(choice.text))
                 displays.append(RenderedSentenceLabel(candidate.container_ordinal, candidate.ordinal,
                                                        positions[id(part)], choice))
@@ -131,6 +138,9 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
                                     metadata.workspace_language)
             node.text = AtomicString(_escape_label(choice.text))
             reference_displays.append(replace(mention, label=choice))
+            choices[node] = choice
+        mentions.extend(replace(item, label=choices[node]) if node in choices else item
+                        for node, item in reference_mentions.items())
 
     html, projection = _convert_sentence_inputs(
         document.body, metadata.namespaces, source=document.source, extensions=profile,
@@ -139,6 +149,9 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
            for item in projection.diagnostics):
         body_profile = tuple(name for name in profile if name not in (
             'meta', 'markdown.extensions.meta', 'markdown.extensions.meta:MetaExtension'))
-        html = render_link_mentions(document.body, metadata.namespaces, source=document.source,
-                                    extensions=body_profile, extension_configs=configs).html
-    return RenderedStatements(html, analysis, tuple(displays), tuple(reference_displays))
+        fallback = render_link_mentions(document.body, metadata.namespaces, source=document.source,
+                                        extensions=body_profile, extension_configs=configs)
+        html = fallback.html
+        mentions.extend(ReferenceMention(document.source, index, 'link', item.destination, item.iri)
+                        for index, item in enumerate(fallback.mentions, 1))
+    return RenderedStatements(html, analysis, tuple(displays), tuple(reference_displays), tuple(mentions))

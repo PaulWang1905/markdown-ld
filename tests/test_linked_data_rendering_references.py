@@ -36,6 +36,26 @@ class VisibleText(HTMLParser):
 
 
 class TestReferenceWideRendering(unittest.TestCase):
+    def test_complete_mentions_include_links_and_controlled_fallbacks_in_tree_order(self):
+        result = render('**:felix** and [cat](:felix)\n\n' + MARKED, labels=labels('Dr. Felix'))
+        self.assertEqual([(item.ordinal, item.kind, item.spelling) for item in result.mentions],
+                         [(1, 'bare', ':felix'), (2, 'link', ':felix'), (3, 'bare', ':felix'),
+                          (4, 'link', 'ont:locatedIn'), (5, 'bare', ':garden')])
+        self.assertEqual([item.label.text if item.label is not None else None for item in result.mentions],
+                         ['Dr. Felix', None, ':felix', None, ':garden'])
+        self.assertEqual(result.mentions[2].label.sources, ('later.md:1:8',))
+        self.assertEqual(result.labels[0].label.selection.text, 'Dr. Felix')
+
+    def test_raw_html_mentions_include_only_validated_links(self):
+        result = render(':felix and [cat](:felix)\n\n<span>raw</span>\n\n[garden](:garden)')
+        self.assertEqual([(item.ordinal, item.kind, item.spelling) for item in result.mentions],
+                         [(1, 'link', ':felix'), (2, 'link', ':garden')])
+        self.assertEqual((result.labels, result.reference_labels, result.assertions), ((), (), ()))
+
+    def test_ordinary_document_has_no_semantic_mentions(self):
+        result = render(':felix and [cat](:felix)', metadata=None)
+        self.assertEqual(result.mentions, ())
+
     def test_supported_display_contexts_do_not_expand_assertion_eligibility(self):
         cases = (
             ('Notes about :felix', '<p>Notes about <span>Felix</span></p>'),

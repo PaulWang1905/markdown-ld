@@ -6,7 +6,7 @@ from typing import Iterable, Mapping, Optional, Tuple, Union
 
 from .labels import LabelCatalog
 from .namespaces import NamespaceMap
-from .python_markdown import LinkDiagnostic, _install_link_processors
+from .python_markdown import LinkDiagnostic, ReferenceMention, _install_link_processors
 from .python_markdown_bare import BareDiagnostic, _install_bare_processors
 from .sentences import ReferenceOrigin, SentencePart, SentenceReference, UnsupportedInline
 
@@ -70,7 +70,8 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
 
     The caller validates the projection before editing either set of nodes.
     Bare nodes also include references inside emphasis and other containers not
-    representable as statement slots. Raw HTML supplies no editable nodes.
+    representable as statement slots. The final map contains every semantic
+    reference in tree order. Raw HTML supplies no editable nodes or references.
     '''
     if not isinstance(text, str):
         raise TypeError('text must be a string snapshot')
@@ -103,6 +104,7 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
     entities = {}
     containers = []
     reference_nodes = {}
+    mentions = {}
     projection = None
     represented_predicates = set()
     authored_roles = {}
@@ -197,14 +199,22 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                 *links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics))))
         if on_project is not None:
             if raw_blocks or bare.inline_html:
-                on_project(projection, {}, {})
+                on_project(projection, {}, {}, {})
             else:
-                on_project(projection, reference_nodes, bare.mentions)
+                on_project(projection, reference_nodes, bare.mentions, mentions)
 
     class ProjectContainers(Treeprocessor):
         def run(self, root):
             predicate_nodes = set()
             for node in root.iter():
+                if node in links.mentions:
+                    item = links.mentions[node]
+                    mentions[node] = ReferenceMention(source, len(mentions) + 1, 'link',
+                                                       item.destination, item.iri)
+                elif node in bare.mentions:
+                    item = bare.mentions[node]
+                    mentions[node] = ReferenceMention(source, len(mentions) + 1, 'bare',
+                                                       item.spelling, item.iri, item.label)
                 if any(name in node.attrib for name in (
                         'about', 'property', 'resource', 'rel', 'rev', 'typeof',
                         'datatype', 'content', 'vocab', 'prefix', 'inlist')):

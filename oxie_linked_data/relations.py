@@ -7,7 +7,11 @@ from typing import Iterable, Optional, Tuple
 from .namespaces import NamespaceError, NamespaceMap
 
 
-_ENGLISH_FRAMES = frozenset(('is in', 'is located in'))
+_ENGLISH_FRAMES = frozenset(('advised', 'assembled', 'co-authored', 'describes',
+                             'features', 'founded', 'has cinematography by', 'has music by',
+                             'is based on', 'is in', 'is located in', 'issued', 'presented',
+                             'proclaimed', 'signed', 'was directed by', 'was edited by',
+                             'was followed by', 'was published by', 'was written by', 'worked at'))
 
 
 class RelationError(ValueError):
@@ -49,7 +53,7 @@ class RelationDefinition:
             normalized = _normalize_phrase(phrase)
             if normalized not in _ENGLISH_FRAMES:
                 raise RelationError(f'unsupported affirmative phrase {phrase!r}; '
-                                    'expected "is in" or "is located in"')
+                                    f'expected one of {", ".join(sorted(_ENGLISH_FRAMES))}')
             phrases.add(normalized)
         object.__setattr__(self, 'language', self.language.lower())
         object.__setattr__(self, 'phrases', tuple(sorted(phrases)))
