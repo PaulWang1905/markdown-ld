@@ -370,7 +370,7 @@ class TestMarkdownBatch(OutputFixture, unittest.TestCase):
 
     def test_late_fatal_statement_is_validated_before_any_source_rewriting(self):
         docs = [DocumentInput('good.md', CLAIM, SENTENCES),
-                DocumentInput('bad.md', MARKED + ' extra.', SENTENCES)]
+                DocumentInput('bad.md', MARKED + ' Ask Dr. Lee.', SENTENCES)]
         with patch('oxie_linked_data.markdown_output._rewrite_body') as rewrite:
             with self.assertRaises(StatementAnalysisError):
                 compile_markdown(docs, workspace=self.workspace)

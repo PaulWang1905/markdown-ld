@@ -275,7 +275,7 @@ class TestStatementRenderingFailures(unittest.TestCase):
         returned = []
         with patch('oxie_linked_data.rendering.select_reference_label') as choose:
             with self.assertRaises(StatementAnalysisError):
-                returned.append(render(BARE + '\n\n' + MARKED + ' trailing prose.'))
+                returned.append(render(BARE + '\n\n' + MARKED + ' Ask Dr. Lee.'))
         choose.assert_not_called()
         self.assertEqual(returned, [])
 
@@ -429,11 +429,21 @@ class TestRenderingFallbacks(unittest.TestCase):
                 self.assertEqual((result.assertions, result.labels), ((), ()))
                 self.assertIn('<span>Felix</span>', result.html)
 
-    def test_mixed_ordinary_sentence_boundary_refusal_still_displays_reference_labels(self):
-        result = render('Hello. ' + BARE)
-        self.assertEqual(result.html, '<p>Hello. <span>Felix</span> is in <span>the garden</span>.</p>')
+    def test_abbreviation_boundary_refusal_still_displays_reference_labels(self):
+        result = render('Dr. ' + BARE)
+        self.assertEqual(result.html, '<p>Dr. <span>Felix</span> is in <span>the garden</span>.</p>')
         self.assertEqual((result.assertions, result.labels), ((), ()))
         self.assertEqual(result.diagnostics[0].code, 'unsupported_boundary')
+
+    def test_narrative_before_a_claim_keeps_controlled_labels_and_ordinals(self):
+        for body in ('The farmers need help. ' + BARE, BARE + ' Nobody minds.'):
+            with self.subTest(body=body):
+                result = render(body)
+                self.assertIn('<span>Felix</span> is in <span>the garden</span>.', result.html)
+                self.assertEqual([item.triple for item in result.assertions], [TRIPLE])
+                self.assertEqual([item.ordinal for item in result.assertions], [1])
+                self.assertEqual([item.candidate_ordinal for item in result.labels], [1, 1])
+                self.assertEqual(result.diagnostics, ())
 
 
 class TestRenderingIsolation(unittest.TestCase):
@@ -526,7 +536,7 @@ class TestRenderingIsolation(unittest.TestCase):
         expected = render()
         render(BARE + '\n\n<span>raw</span>')
         with self.assertRaises(StatementAnalysisError):
-            render(MARKED + ' extra.')
+            render(MARKED + ' Ask Dr. Lee.')
         actual = render()
         self.assertEqual((actual.html, actual.labels, actual.assertions, actual.diagnostics),
                          (expected.html, expected.labels, expected.assertions, expected.diagnostics))

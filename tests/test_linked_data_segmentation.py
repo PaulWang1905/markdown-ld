@@ -49,7 +49,30 @@ def units(parts):
 
 class TestSegmentAcceptance(unittest.TestCase):
     def test_profile_has_an_explicit_stable_name(self):
-        self.assertEqual(SEGMENTATION_PROFILE, 'controlled-reference-periods-v1')
+        self.assertEqual(SEGMENTATION_PROFILE, 'controlled-periods-v2')
+
+    def test_word_periods_end_narrative_sentences_around_claims(self):
+        cases = ((['The farmers need help. ', *phrase()], 1),
+                 ([*phrase(), ' He sleeps in 1954.'], 0),
+                 (["Kurosawa's farmers, desperate; well-known — need help. ", *phrase()], 1))
+        for parts, claim in cases:
+            with self.subTest(parts=parts):
+                result = segment(parts)
+                self.assertEqual(len(result), 2)
+                self.assertEqual(units(parts), units(part for item in result for part in item.parts))
+                self.assertEqual(match(result[claim].parts).assertion.triple, TRIPLE)
+                self.assertFalse(any(isinstance(part, SentenceReference) for part in result[1 - claim].parts))
+
+    def test_clause_punctuation_stays_inside_one_rejected_candidate(self):
+        for prefix in ('However, ', 'Still; ', 'Then — ', 'Note: '):
+            with self.subTest(prefix=prefix):
+                result = segment([prefix, *phrase(), ' ', *phrase()])
+                self.assertEqual(result[0].parts[0], prefix)
+                self.assertIsNone(match(result[0].parts).assertion)
+                self.assertEqual(match(result[1].parts).assertion.triple, TRIPLE)
+        result = segment([SUBJECT, ', the cat,', ' is in ', OBJECT, '.'])
+        self.assertEqual(len(result), 1)
+        self.assertIsNone(match(result[0].parts).assertion)
 
     def test_one_complete_sentence_keeps_its_parts(self):
         for parts in (phrase(), marked()):
@@ -215,17 +238,45 @@ class TestSegmentRanges(unittest.TestCase):
 
 
 class TestSegmentationRefusal(unittest.TestCase):
-    def test_period_after_plain_words_is_not_assumed_to_be_a_boundary(self):
-        for text in ('Hello. ', 'Dr. ', 'e.g. ', 'Version 1.2 ', 'https://example.org/ '):
+    def test_ambiguous_word_periods_are_not_assumed_to_be_boundaries(self):
+        for text in ('Dr. ', 'e.g. ', 'Version 1.2 ', 'https://example.org/ ', 'U.S. ', 'Ph.D. '):
             with self.subTest(text=text):
                 with self.assertRaises(SegmentationError):
                     segment([text, *phrase()])
 
+    def test_abbreviations_and_initials_never_expose_the_rest_of_a_sentence(self):
+        for text in ('Dr. ', 'Mr. ', 'No one believes that Mr. ', 'Ask Prof. ', 'J. ', 'Plan A. ',
+                     'Cats etc. ', 'See cf. ', 'No. ', 'On Sat. '):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(SegmentationError, 'abbreviation or initial'):
+                    segment([text, *phrase()])
+        for text in ('The answer was no. ', 'The cat sat. ', 'Yul Brynner plays Lee. '):
+            with self.subTest(text=text):
+                self.assertEqual(match(segment([text, *phrase()])[1].parts).assertion.triple, TRIPLE)
+        # Words and apostrophes are tracked across arbitrary text chunks.
+        with self.assertRaisesRegex(SegmentationError, 'abbreviation or initial'):
+            segment(['D', '', 'r', '. ', *phrase()])
+        self.assertEqual(len(segment(["Chris'", '', 's crew left', '. ', *phrase()])), 2)
+        with self.assertRaisesRegex(SegmentationError, 'apostrophe'):
+            segment(["Chris'", ' crew left. ', *phrase()])
+
+    def test_apostrophes_must_join_word_characters(self):
+        self.assertEqual(len(segment(["Chris's crew hasn't left. ", *phrase()])), 2)
+        for text in ("'Quoted' words. ", "The riders' horses. ", "Rock 'n' roll. ", '’Tis late. '):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(SegmentationError, 'apostrophe'):
+                    segment([text, *phrase()])
+        with self.assertRaisesRegex(SegmentationError, 'apostrophe'):
+            segment([SUBJECT, "'s", ' is in ', OBJECT, '.'])
+
     def test_trailing_qualifier_is_never_discarded_to_make_a_sentence_fit(self):
         for suffix in (' today.', ' perhaps.', ' and the shed.', ' yesterday. '):
             with self.subTest(suffix=suffix):
-                with self.assertRaises(SegmentationError):
-                    segment([*phrase()[:-1], suffix, ' ', *phrase()])
+                result = segment([*phrase()[:-1], suffix, ' ', *phrase()])
+                self.assertEqual(result[0].parts[-1], suffix.rstrip(' '))
+                self.assertIsNone(match(result[0].parts).assertion)
+                self.assertIsNotNone(match(result[0].parts).diagnostic)
+                self.assertEqual(match(result[1].parts).assertion.triple, TRIPLE)
 
     def test_questions_exclamations_ellipses_and_other_full_stops_are_unsupported(self):
         for terminal in ('?', '!', '..', '...', '…', '。', '！', '？', '.?', '.!'):
@@ -234,7 +285,7 @@ class TestSegmentationRefusal(unittest.TestCase):
                     segment([*phrase()[:-1], terminal])
 
     def test_quotes_parentheses_and_extra_punctuation_cannot_expose_inner_claims(self):
-        for punctuation in ('"', "'", '“', '”', '‘', '’', '(', ')', '[', ']', '{', '}', ',', ';', '/'):
+        for punctuation in ('"', "'", '“', '”', '‘', '’', '(', ')', '[', ']', '{', '}', '/', '?', '!'):
             with self.subTest(punctuation=punctuation):
                 with self.assertRaises(SegmentationError):
                     segment([punctuation, *phrase(), ' ', *phrase()])
@@ -295,7 +346,7 @@ class TestSegmentationRefusal(unittest.TestCase):
 
     def test_error_coordinates_identify_projection_text_not_iri_characters(self):
         with self.assertRaises(SegmentationError) as caught:
-            segment([*phrase()[:-1], '. Next.'])
+            segment([*phrase()[:-1], '. Next?'])
         self.assertEqual(caught.exception.position, InlinePosition(3, 6))
         self.assertIn('projection part 3, offset 6', str(caught.exception))
 
@@ -312,7 +363,7 @@ class TestSegmentationRefusal(unittest.TestCase):
     def test_failure_does_not_change_a_following_success(self):
         expected = segment(phrase())
         with self.assertRaises(SegmentationError):
-            segment([*phrase(), ' trailing.'])
+            segment([*phrase(), ' Ask Dr. Lee.'])
         self.assertEqual(segment(phrase()), expected)
 
 
@@ -427,10 +478,20 @@ class TestSegmentationMarkdownIntegration(unittest.TestCase):
         with self.assertRaisesRegex(SegmentationError, 'protected content'):
             segment(container.parts)
 
-    def test_ordinary_prose_mixed_with_a_claim_is_an_explicit_profile_limit(self):
-        for text in ('Hello. :felix is in :garden.', ':felix is in :garden. He sleeps.'):
+    def test_ordinary_prose_and_a_claim_share_one_paragraph(self):
+        for text in ('The farmers need help. :felix is in :garden.',
+                     ':felix is in :garden.\nHe sleeps there, mostly.',
+                     '[Felix](:felix) [is in](ont:locatedIn){.predicate} :garden. Nobody minds.'):
             with self.subTest(text=text):
-                container = self.project(text).containers[0]
+                container, = self.project(text).containers
+                claims = [match(item.parts).assertion for item in segment(container.parts)]
+                self.assertEqual([item.triple for item in claims if item is not None], [TRIPLE])
+
+    def test_ordinary_prose_with_quotes_or_questions_remains_a_profile_limit(self):
+        for text in ('Who helps? :felix is in :garden.', 'He said "go". :felix is in :garden.',
+                     'Dr. Who agrees. :felix is in :garden.'):
+            with self.subTest(text=text):
+                container, = self.project(text).containers
                 with self.assertRaises(SegmentationError):
                     segment(container.parts)
 

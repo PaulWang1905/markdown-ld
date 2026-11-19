@@ -148,6 +148,10 @@ def _analyze_projection(source, metadata, projection):
                                                     'unsupported_boundary', str(error), error.position))
             continue
         for segment in segments:
+            if not any(isinstance(part, SentenceReference) for part in segment.parts):
+                # Narrative without references can never assert. Skipping it
+                # keeps candidate ordinals stable when such prose is edited.
+                continue
             ordinal = len(candidates) + 1
             try:
                 result = match_sentence(segment.parts, mode=mode, language=metadata.language,

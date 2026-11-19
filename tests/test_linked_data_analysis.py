@@ -182,7 +182,7 @@ class TestAnalysisActivationAndContexts(unittest.TestCase):
         self.assertIsNone(caught.exception.candidate_ordinal)
 
     def test_marked_mode_skips_unmarked_containers_without_boundary_diagnostics(self):
-        result = analyze('Hello. ' + BARE + '\n\n' + MARKED,
+        result = analyze('Dr. ' + BARE + '\n\n' + MARKED,
                          metadata=HEADER.replace('registered_phrases', 'marked'))
         self.assertEqual(len(result.assertions), 1)
         self.assertEqual(result.candidates[0].container_ordinal, 2)
@@ -232,7 +232,7 @@ class TestAnalysisActivationAndContexts(unittest.TestCase):
 
 class TestAnalysisDiagnostics(unittest.TestCase):
     def test_unmarked_boundary_failure_has_scoped_diagnostic_and_no_partial_claims(self):
-        result = analyze(BARE + ' He sleeps.')
+        result = analyze(BARE + ' Ask Dr. Lee.')
         self.assertEqual((result.candidates, result.assertions), ((), ()))
         diagnostic, = statement_diagnostics(result)
         self.assertEqual((diagnostic.source, diagnostic.container_ordinal), ('cat.md', 1))
@@ -240,8 +240,28 @@ class TestAnalysisDiagnostics(unittest.TestCase):
         self.assertIsNone(diagnostic.candidate_ordinal)
         self.assertIsInstance(diagnostic.position, InlinePosition)
 
+    def test_narrative_and_claims_share_a_paragraph_without_consuming_ordinals(self):
+        marked = HEADER.replace('registered_phrases', 'marked')
+        for body, metadata in (('The farmers need help. ' + BARE, HEADER),
+                               ('The farmers need help. ' + MARKED, marked),
+                               (MARKED + '\nThe farmers, at last, sleep.\n' + MARKED, marked),
+                               (MARKED + ' The farmers sleep. ' + MARKED, marked)):
+            with self.subTest(body=body):
+                result = analyze(body, metadata=metadata)
+                self.assertEqual({item.triple for item in result.assertions}, {TRIPLE})
+                self.assertEqual([item.ordinal for item in result.assertions],
+                                 list(range(1, len(result.assertions) + 1)))
+                self.assertEqual(len(result.candidates), len(result.assertions))
+                self.assertEqual(result.diagnostics, ())
+
+    def test_narrative_with_references_remains_an_unasserted_candidate(self):
+        result = analyze('Kurosawa filmed :felix near :garden. ' + BARE)
+        self.assertEqual([item.ordinal for item in result.candidates], [1, 2])
+        self.assertEqual([item.ordinal for item in result.assertions], [2])
+        self.assertEqual([item.code for item in statement_diagnostics(result)], ['unmatched_sentence'])
+
     def test_boundary_refusal_does_not_prevent_other_containers_from_being_analyzed(self):
-        result = analyze('Hello. ' + BARE + '\n\n' + BARE)
+        result = analyze('Dr. ' + BARE + '\n\n' + BARE)
         self.assertEqual([item.triple for item in result.assertions], [TRIPLE])
         self.assertEqual(result.candidates[0].container_ordinal, 2)
         self.assertEqual(result.assertions[0].ordinal, 1)
@@ -271,7 +291,7 @@ class TestAnalysisDiagnostics(unittest.TestCase):
         self.assertEqual(statement_diagnostics(result)[0].code, 'unmatched_sentence')
 
     def test_unmatched_and_boundary_diagnostics_keep_source_order_and_distinct_scope(self):
-        body = ':felix is not in :garden. ' + BARE + '\n\nHello. ' + BARE
+        body = ':felix is not in :garden. ' + BARE + '\n\nDr. ' + BARE
         result = analyze(body)
         diagnostics = statement_diagnostics(result)
         self.assertEqual([(item.code, item.container_ordinal, item.candidate_ordinal) for item in diagnostics],
@@ -296,7 +316,7 @@ class TestAnalysisDiagnostics(unittest.TestCase):
 class TestAnalysisFailures(unittest.TestCase):
     def test_marked_boundary_failure_is_fatal_with_container_and_cause(self):
         with self.assertRaises(StatementAnalysisError) as caught:
-            analyze(MARKED + ' He sleeps.')
+            analyze(MARKED + ' Ask Dr. Lee.')
         error = caught.exception
         self.assertEqual((error.source, error.container_ordinal), ('cat.md', 1))
         self.assertIsNone(error.candidate_ordinal)
@@ -316,7 +336,7 @@ class TestAnalysisFailures(unittest.TestCase):
         returned = []
         with patch('oxie_linked_data.analysis.match_sentence', wraps=match_sentence) as matcher:
             with self.assertRaises(StatementAnalysisError):
-                returned.append(analyze(BARE + '\n\n' + MARKED + ' trailing prose.'))
+                returned.append(analyze(BARE + '\n\n' + MARKED + ' Ask Dr. Lee.'))
         self.assertEqual(matcher.call_count, 1)
         self.assertEqual(returned, [])
 

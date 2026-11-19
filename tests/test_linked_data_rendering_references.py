@@ -98,8 +98,8 @@ class TestReferenceWideRendering(unittest.TestCase):
                                  ['unmatched_sentence', 'unsupported_sentence_label'])
 
     def test_rejected_boundary_gets_general_labels_without_repairing_its_analysis(self):
-        result = render('Hello. ' + BARE, labels=labels('Dr. Felix'))
-        self.assertIn('Hello. <span>Dr. Felix</span> is in <span>:garden</span>.', result.html)
+        result = render('Dr. ' + BARE, labels=labels('Dr. Felix'))
+        self.assertIn('Dr. <span>Dr. Felix</span> is in <span>:garden</span>.', result.html)
         self.assertEqual(result.assertions, ())
         self.assertEqual([item.code for item in result.diagnostics], ['unsupported_boundary'])
         self.assertEqual(len(result.reference_labels), 2)
@@ -256,7 +256,7 @@ class TestReferenceWideRendering(unittest.TestCase):
 class TestReferenceDisplayIsolation(unittest.TestCase):
     def test_late_fatal_errors_prevent_general_and_controlled_display_selection(self):
         failures = (
-            (MARKED + ' trailing prose.', StatementAnalysisError),
+            (MARKED + ' Ask Dr. Lee.', StatementAnalysisError),
             ('[cat](missing:Cat){.entity}', MarkdownLinkError),
             ('# ' + MARKED, StatementAnalysisError),
             (MARKED + '\n\n<span>raw</span>', SentenceProjectionError),
@@ -339,7 +339,7 @@ class TestReferenceDisplayIsolation(unittest.TestCase):
         render(body, labels=labels('Dr. Felix'))
         render(body + '\n\n<span>raw</span>')
         with self.assertRaises(StatementAnalysisError):
-            render(body + '\n\n' + MARKED + ' extra.')
+            render(body + '\n\n' + MARKED + ' Ask Dr. Lee.')
         actual = render(body)
         self.assertEqual((actual.html, actual.labels, actual.reference_labels, actual.assertions, actual.diagnostics),
                          (first.html, first.labels, first.reference_labels, first.assertions, first.diagnostics))

@@ -1,4 +1,4 @@
-'''Conservative reference-ended sentence boundaries in one projected container.'''
+'''Conservative period-ended sentence boundaries in one projected container.'''
 import unicodedata
 from dataclasses import dataclass, replace
 from itertools import groupby
@@ -7,7 +7,35 @@ from typing import Iterable, Tuple
 from .sentences import SentencePart, SentenceReference, UnsupportedInline, _entity_text, _soft_text
 
 
-SEGMENTATION_PROFILE = 'controlled-reference-periods-v1'
+SEGMENTATION_PROFILE = 'controlled-periods-v2'
+# A period after one of these words, or after a single letter, may mark an
+# abbreviation or an initial rather than a sentence end. Matching is
+# case-sensitive: "No." can abbreviate "number", while "no." ends a sentence.
+_ABBREVIATIONS = frozenset((
+    'Mr', 'Mrs', 'Ms', 'Mx', 'Dr', 'Prof', 'St', 'Sr', 'Jr', 'Fr', 'Rev', 'Hon',
+    'Gen', 'Col', 'Maj', 'Capt', 'Lt', 'Sgt', 'Adm', 'Gov', 'Sen', 'Rep', 'Pres',
+    'Mt', 'Ft', 'Ave', 'Rd', 'Inc', 'Ltd', 'Co', 'Corp', 'Bros', 'Dept', 'Univ',
+    'No', 'Nos', 'Vol', 'Fig', 'Ch', 'Ed', 'Eds', 'Op',
+    'Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec',
+    'Mon', 'Tue', 'Tues', 'Wed', 'Thu', 'Thurs', 'Fri', 'Sat', 'Sun',
+    'approx', 'ca', 'cf', 'etc', 'vs', 'al', 'viz', 'esp', 'incl', 'ibid', 'pp', 'vol', 'fig',
+))
+_APOSTROPHES = "'’"
+# Clause punctuation stays inside one candidate; none of it ends a sentence.
+_TEXT_PUNCTUATION = '_-:,;' + _APOSTROPHES
+
+
+def _word_char(char):
+    return unicodedata.category(char)[0] in 'LMN'
+
+
+def _locate(entries, offset):
+    '''Map an offset in a joined text run back to its projection part.'''
+    for index, part in entries:
+        if offset < len(part):
+            return InlinePosition(index, offset)
+        offset -= len(part)
+    raise AssertionError('offset outside text run')
 
 
 @dataclass(frozen=True)
@@ -43,10 +71,15 @@ def segment_sentences(parts: Iterable[SentencePart], *, language: str
                       ) -> Tuple[SentenceSegment, ...]:
     '''Partition one complete container without selecting predicates or asserting.
 
-    The v1 profile accepts an external ASCII period immediately after an entity
-    reference, followed by whitespace or EOF. It refuses other punctuation in
-    plain text, protected nodes, unsafe reference labels, and incomplete tails.
-    Ordinary prose ending in a word-period therefore needs a future profile.
+    The v2 profile ends a sentence at an ASCII period, followed by whitespace or
+    EOF, that immediately follows an entity reference or a word. A word period
+    is refused after a single letter or a listed abbreviation, so initials and
+    titles never expose the rest of a sentence as a separate claim. Plain text
+    may contain commas, semicolons, colons, dashes and apostrophes joining two
+    word characters; these never end a sentence. Questions, exclamations,
+    ellipses, quotes and brackets, protected nodes, unsafe reference labels and
+    incomplete tails are refused. Every candidate keeps all of its text, so a
+    qualifier stays with its claim and the matcher rejects the whole sentence.
 
     All input is validated before results return. Preserve the original
     container context when matching; assign document-wide assertion ordinals
@@ -71,9 +104,17 @@ def segment_sentences(parts: Iterable[SentencePart], *, language: str
     for is_text, group in groupby(enumerate(snapshot), lambda item: isinstance(item[1], str)):
         if is_text:
             entries = tuple(group)
-            if not _soft_text(''.join(part for _, part in entries)):
+            text = ''.join(part for _, part in entries)
+            if not _soft_text(text):
                 raise SegmentationError('structural separator or control character in text run',
                                         InlinePosition(entries[0][0], 0))
+            # An apostrophe at a word edge may open or close a quotation.
+            for offset, char in enumerate(text):
+                if char in _APOSTROPHES and not (
+                        0 < offset < len(text) - 1
+                        and _word_char(text[offset - 1]) and _word_char(text[offset + 1])):
+                    raise SegmentationError('apostrophe must join two word characters',
+                                            _locate(entries, offset))
 
     segments = []
     current = []
@@ -81,6 +122,7 @@ def segment_sentences(parts: Iterable[SentencePart], *, language: str
     after_entity = False
     after_period = False
     separated = False
+    word = ''
 
     for index, part in enumerate(snapshot):
         if isinstance(part, SentenceReference):
@@ -89,13 +131,20 @@ def segment_sentences(parts: Iterable[SentencePart], *, language: str
             current.append(part)
             after_entity = part.role == 'entity'
             after_period = False
+            word = ''
             continue
         chunk_start = 0
         for offset, char in enumerate(part):
             position = InlinePosition(index, offset)
             if char == '.':
                 if not after_entity:
-                    raise SegmentationError('period must immediately follow an entity reference', position)
+                    if not word or not _word_char(word[-1]):
+                        raise SegmentationError('period must immediately follow an entity reference or a word',
+                                                position)
+                    if word in _ABBREVIATIONS or (len(word) == 1 and word.isalpha()):
+                        raise SegmentationError(f'period after {word!r} may mark an abbreviation or initial',
+                                                position)
+                word = ''
                 current.append(part[chunk_start:offset + 1])
                 end = InlinePosition(index, offset + 1)
                 segments.append(SentenceSegment(tuple(current), start, end))
@@ -106,12 +155,15 @@ def segment_sentences(parts: Iterable[SentencePart], *, language: str
             elif char.isspace():
                 if after_period:
                     separated = True
+                word = ''
             else:
                 if after_period and not separated:
                     raise SegmentationError('sentences require intervening whitespace', position)
-                if char not in '_-:' and unicodedata.category(char)[0] not in 'LMN':
+                if not (_word_char(char) or char in _TEXT_PUNCTUATION
+                        or unicodedata.category(char) == 'Pd'):
                     raise SegmentationError('unsupported punctuation in boundary profile', position)
                 after_period = False
+                word = word + char if _word_char(char) or char in _APOSTROPHES else ''
             after_entity = False
         if chunk_start < len(part):
             current.append(part[chunk_start:])

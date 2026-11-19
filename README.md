@@ -255,6 +255,18 @@ count both kinds of reference and are not source offsets.
   sentence in a paragraph or list item, with semantic references for the subject
   and object. The final ASCII period must immediately follow the object reference
   and be followed by whitespace or the end of the container.
+- Ordinary sentences can share a paragraph with claims. Under the
+  `controlled-periods-v2` boundary profile, a period after a word, followed by
+  whitespace, also ends a sentence. A period after a single letter or a common
+  abbreviation such as `Dr.`, `Mr.`, `No.` or `etc.` is refused, so
+  `Mr. :felix is in :garden.` never yields a claim. Prose may use commas,
+  semicolons, colons, dashes and apostrophes inside words. Questions,
+  exclamations, ellipses, quotes and brackets make the paragraph unsupported.
+  Every sentence keeps its whole text: `:felix is in :garden today.` is
+  rejected, not shortened. Sentences without references do not count as
+  candidates, so editing them leaves claim ordinals unchanged. Unmarked
+  refusals become diagnostics; refusals in a paragraph with a `.predicate`
+  marker are errors.
 - The `registered_phrases` mode uses configured phrase mappings. The `marked`
   mode requires a predicate link marked with `.predicate`; that wording must
   still match a configured phrase. Neither mode interprets arbitrary natural
