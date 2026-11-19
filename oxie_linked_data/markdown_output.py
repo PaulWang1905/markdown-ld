@@ -11,7 +11,7 @@ from .python_markdown_source import (
     OUTPUT_EXTENSIONS, OUTPUT_PROFILE, MarkdownEdit, MarkdownOutputError,
     _rewrite_body, _rewrite_metadata,
 )
-from .rendering import render_statements
+from .rendering import _render_statements
 from .statements import AssertionOccurrence
 from .workspace import Workspace
 
@@ -89,8 +89,9 @@ def compile_markdown(documents: Iterable[DocumentInput], *,
     serialization remain separate operations.
     '''
     prepared = prepare_catalog(documents, workspace=workspace, extensions=OUTPUT_EXTENSIONS)
-    rendered = tuple(render_statements(item.document, workspace=workspace, labels=prepared.catalog,
-                                       extensions=OUTPUT_EXTENSIONS)
+    # prepare_catalog already checked every document's labels with the workspace.
+    rendered = tuple(_render_statements(item.document, workspace=workspace, labels=prepared.catalog,
+                                        extensions=OUTPUT_EXTENSIONS, catalog_checked=True)
                      for item in prepared.documents)
     results = []
     for item, output in zip(prepared.documents, rendered):

@@ -89,6 +89,19 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
     substitutions, with a links-only reparse of the original body. Marked errors
     remain fatal. No RDFa, graph serialization, file writes, or site activation.
     '''
+    return _render_statements(document, workspace=workspace, labels=labels, extensions=extensions,
+                              extension_configs=extension_configs)
+
+
+def _render_statements(document, *, workspace=None, labels=None, extensions=(),
+                       extension_configs=None, catalog_checked=False):
+    '''Render one document; ``catalog_checked`` trusts a validated batch catalogue.
+
+    Only preferred labels can conflict, and no candidate outranks them, so a
+    catalogue prepared from a batch containing this document and workspace has
+    already raised every conflict the local check would find. Batch callers set
+    ``catalog_checked`` to avoid rebuilding workspace labels for each document.
+    '''
     if labels is not None and not isinstance(labels, LabelCatalog):
         raise TypeError('labels must be a LabelCatalog or None')
     metadata, profile, configs = _prepare_analysis(document, workspace, extensions, extension_configs)
@@ -99,9 +112,11 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
     if metadata is None:
         html = markdown.Markdown(extensions=profile, extension_configs=configs).convert(document.body)
         return RenderedStatements(html, StatementAnalysis(document.source, None, None))
-    local_labels = collect_labels([metadata], workspace=workspace)
     if labels is None:
-        labels = local_labels
+        labels = collect_labels([metadata], workspace=workspace)
+    elif not catalog_checked:
+        # A supplied catalogue does not excuse this document's local conflicts.
+        collect_labels([metadata], workspace=workspace)
     analysis = None
     displays = []
     reference_displays = []

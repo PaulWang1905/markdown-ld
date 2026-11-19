@@ -396,6 +396,20 @@ class TestMarkdownBatch(OutputFixture, unittest.TestCase):
         with self.assertRaises(LabelConflictError):
             self.compile(metadata='LinkedData: {version: 1, terms: {":felix": {labels: {en: Other}}}}')
 
+    def test_batch_reuses_the_validated_catalogue_for_every_document(self):
+        docs = [DocumentInput(f'cats-{index}.md', CLAIM, SENTENCES) for index in range(3)]
+        with patch('oxie_linked_data.rendering.collect_labels') as local:
+            batch = compile_markdown(docs, workspace=self.workspace)
+        local.assert_not_called()
+        self.assertEqual([item.markdown for item in batch.documents], ['Felix is in the garden.'] * 3)
+        # A conflict in the last document still fails the batch before rendering.
+        conflict = DocumentInput('late.md', CLAIM, SENTENCES.replace(
+            '}}', '}, terms: {":felix": {labels: {en: Other}}}}'))
+        with patch('oxie_linked_data.rendering._convert_sentence_inputs') as convert:
+            with self.assertRaises(LabelConflictError):
+                compile_markdown([*docs, conflict], workspace=self.workspace)
+        convert.assert_not_called()
+
     def test_results_mentions_and_source_edits_are_immutable(self):
         batch = compile_markdown([DocumentInput('cats.md', MARKED, SENTENCES)], workspace=self.workspace)
         result = batch.documents[0]
