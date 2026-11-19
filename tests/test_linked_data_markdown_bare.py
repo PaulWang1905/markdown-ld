@@ -85,6 +85,15 @@ class TestBareMarkdown(unittest.TestCase):
                 self.assertEqual(result.mentions, ())
                 self.assertEqual(result.html, ordinary(source))
 
+    def test_attribute_protection_ends_at_its_own_closing_brace(self):
+        for source in ('[Felix](/page){title="x}:felix"}', '[Felix](/page){title="x :felix}'):
+            with self.subTest(source=source):
+                result = render(source, LabelCatalog([label()]))
+                self.assertEqual(result.mentions, ())
+                self.assertEqual(result.html, ordinary(source))
+        result = render('[a](/a){.c} :felix then :garden [b](/b){.d} :felix.')
+        self.assertEqual([item.spelling for item in result.mentions], [':felix', ':garden', ':felix'])
+
     def test_literal_urls_cannot_supply_embedded_references(self):
         for url in ('https://example.org/?x=(ont:Cat)',
                     'https://example.org/?a=&amp;x=(ont:Cat)', 'mailto:person@example.org',

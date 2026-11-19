@@ -112,7 +112,6 @@ def _escape_label(text):
 def _install_bare_processors(converter, namespaces, source, labels, language, workspace_language):
     '''Attach one conversion's bare-reference handlers and return their state.'''
     from markdown import inlinepatterns
-    from markdown.extensions.attr_list import AttrListTreeprocessor
     from markdown.inlinepatterns import HtmlInlineProcessor, InlineProcessor
     from markdown.treeprocessors import Treeprocessor
     from markdown.util import AtomicString, INLINE_PLACEHOLDER_RE
@@ -120,7 +119,12 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
     # The semantic escape also works without PyMdown's extra escape support.
     # Copy the list so ordinary Markdown instances keep their existing dialect.
     converter.ESCAPED_CHARS = [*converter.ESCAPED_CHARS, ':']
-    attributes = re.compile(AttrListTreeprocessor.BASE_RE)
+    # attr_list's BASE_RE runs to the last brace on a line. attr_list applies it
+    # per element tail, but this buffer holds the whole inline run, so the
+    # greedy form would hide every reference between two attribute lists.
+    # End at the first brace outside a complete quoted value; an unmatched
+    # quote still protects through the brace, as attr_list consumes it too.
+    attributes = re.compile(r'''\{:?[ ]*(?:"[^"\n]*"|'[^'\n]*'|[^}\n])+\}''')
     records = {}
     state = _BareState()
 
