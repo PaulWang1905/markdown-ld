@@ -13,6 +13,10 @@ OUTPUT_EXTENSIONS = ('fenced_code', 'tables', 'attr_list')
 _ROLES = frozenset(('entity', 'predicate', 'ordinary'))
 _URL = re.compile(r'(?:https?://|mailto:|tel:|urn:)\S+', re.IGNORECASE)
 _ATTRIBUTE = re.compile(r'''[.#][\w-]+|[\w-]+(?:=(?:"[^"\n]*"|'[^'\n]*'|[^\s{}]+))?''')
+# YAML 1.1 line breaks as recognized by PyYAML; CRLF counts as one break.
+_YAML_BREAKS = '\r\n\x85  '
+_YAML_BREAK = re.compile('\r\n|[\r\n\x85  ]')
+_YAML_NULL = 'tag:yaml.org,2002:null'
 
 
 class MarkdownOutputError(ValueError):
@@ -319,10 +323,33 @@ def _rewrite_body(document, rendered):
     return body, references, edits
 
 
+def _line_end(text, index):
+    '''Return the offset after the YAML line break ending the line at ``index``.'''
+    match = _YAML_BREAK.search(text, index)
+    return len(text) if match is None else match.end()
+
+
+def _yaml_shape(node):
+    '''Compare composed YAML by tag, value and order, ignoring source style.'''
+    if not isinstance(node.value, list):
+        return node.tag, node.value
+    return node.tag, tuple(tuple(map(_yaml_shape, item)) if isinstance(item, tuple)
+                           else _yaml_shape(item) for item in node.value)
+
+
+def _root_fields(node):
+    '''Return composed root fields, ``()`` for an empty header, or ``None``.'''
+    if node is None or (node.tag == _YAML_NULL and node.value == ''):
+        return ()
+    if node.id == 'mapping':
+        return tuple((_yaml_shape(name), _yaml_shape(item)) for name, item in node.value)
+    return None
+
+
 def _rewrite_metadata(text, source):
     '''Remove a validated top-level LinkedData block without dumping other fields.'''
     import yaml
-    from yaml.tokens import AliasToken, AnchorToken
+    from yaml.tokens import AliasToken, AnchorToken, DocumentEndToken, DocumentStartToken
 
     root = yaml.compose(text, Loader=yaml.SafeLoader)
     tokens = tuple(yaml.scan(text))
@@ -336,7 +363,23 @@ def _rewrite_metadata(text, source):
     # the last concrete YAML token so those unrelated comments remain untouched.
     end = max(token.end_mark.index for token in tokens
               if start <= token.start_mark.index < token.end_mark.index <= value.end_mark.index)
-    if text[end - 1:end] != '\n':
-        newline = text.find('\n', end)
-        end = len(text) if newline < 0 else newline + 1
-    return text[:start] + text[end:]
+    if text[end - 1] not in _YAML_BREAKS:
+        end = _line_end(text, end)
+    edits = [MarkdownEdit(start, end, '')]
+    kept = tuple((_yaml_shape(name), _yaml_shape(item)) for name, item in root.value if name is not key)
+    if not kept and not any(isinstance(token, DocumentStartToken) for token in tokens):
+        # PyYAML rejects a document-end marker after an empty implicit document.
+        for token in tokens:
+            if isinstance(token, DocumentEndToken):
+                stop = _line_end(text, token.end_mark.index)
+                if text[token.end_mark.index:stop].strip():
+                    stop = token.end_mark.index
+                edits.append(MarkdownEdit(token.start_mark.index, stop, ''))
+    header = _apply_edits(text, edits, source)
+    try:
+        remaining = _root_fields(yaml.compose(header, Loader=yaml.SafeLoader))
+    except yaml.YAMLError:
+        remaining = None
+    if remaining != kept:
+        raise MarkdownOutputError('removing LinkedData would change other metadata; unsupported header layout', source)
+    return header

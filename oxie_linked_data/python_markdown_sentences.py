@@ -6,7 +6,7 @@ from typing import Iterable, Mapping, Optional, Tuple, Union
 
 from .labels import LabelCatalog
 from .namespaces import NamespaceMap
-from .python_markdown import LinkDiagnostic, ReferenceMention, _install_link_processors
+from .python_markdown import LinkDiagnostic, ReferenceMention, _classes, _install_link_processors
 from .python_markdown_bare import BareDiagnostic, _install_bare_processors
 from .sentences import ReferenceOrigin, SentencePart, SentenceReference, UnsupportedInline
 
@@ -90,7 +90,6 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
         'meta', 'markdown.extensions.meta', 'markdown.extensions.meta:MetaExtension'))
 
     import markdown
-    from markdown.extensions.attr_list import AttrListTreeprocessor, get_attrs_and_remainder
     from markdown.extensions.md_in_html import HtmlBlockPreprocessor as ExtraHtmlBlocks
     from markdown.inlinepatterns import HtmlInlineProcessor
     from markdown.preprocessors import HtmlBlockPreprocessor, Preprocessor
@@ -107,7 +106,6 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
     mentions = {}
     projection = None
     represented_predicates = set()
-    authored_roles = {}
     raw_blocks = False
     html_blocks = converter.preprocessors['html_block']
     if type(html_blocks) not in (HtmlBlockPreprocessor, ExtraHtmlBlocks):
@@ -128,21 +126,13 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                 entities[result[0]] = unescape(match.group(1))
             return result
 
-    class TrackAttributes(AttrListTreeprocessor):
-        def assign_attrs(self, node, attrs_string, *, strict=False):
-            attrs, remainder = get_attrs_and_remainder(attrs_string)
-            if not (strict and remainder):
-                roles = authored_roles.setdefault(node, [])
-                roles.extend(marker for key, value in attrs if key in ('.', 'class')
-                             for marker in value.split() if marker in ('predicate', 'entity', 'ordinary'))
-            result = super().assign_attrs(node, attrs_string, strict=strict)
-            roles = authored_roles.get(node, ())
-            final = node.get('class', '').split()
-            if 'predicate' in roles and (
-                    roles.count('predicate') != final.count('predicate')
-                    or any(role in roles and role not in final for role in ('entity', 'ordinary'))):
-                raise SentenceProjectionError('attribute list overwrote predicate role markers', source)
-            return result
+    def check_predicate_roles(roles, final):
+        if 'predicate' in roles and (
+                roles.count('predicate') != final.count('predicate')
+                or any(role in roles and role not in final for role in ('entity', 'ordinary'))):
+            raise SentenceProjectionError('attribute list overwrote predicate role markers', source)
+
+    links.role_checks.append(check_predicate_roles)
 
     def decoded(value):
         return HTML_PLACEHOLDER_RE.sub(
@@ -156,7 +146,7 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
     def inline(node):
         mention = links.mentions.get(node)
         if mention is not None:
-            predicate = 'predicate' in node.get('class', '').split()
+            predicate = 'predicate' in _classes(node)
             wording = decoded(''.join(node.itertext()))
             if (not wording.strip() or STX in wording or ETX in wording
                     or any(child.tag not in ('em', 'strong') for child in node.iter()
@@ -220,7 +210,7 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                         'datatype', 'content', 'vocab', 'prefix', 'inlist')):
                     raise SentenceProjectionError('RDFa attributes require a separate statement adapter',
                                                   source)
-                if 'predicate' in node.get('class', '').split():
+                if 'predicate' in _classes(node):
                     if node.tag != 'a' or node not in links.mentions:
                         raise SentenceProjectionError('predicate marker must belong to a semantic link',
                                                       source)
@@ -270,12 +260,9 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
 
     if type(converter.inlinePatterns['entity']) is not HtmlInlineProcessor:
         raise ValueError('unsupported Markdown entity processor for sentence projection')
-    if type(converter.treeprocessors['attr_list']) is not AttrListTreeprocessor:
-        raise ValueError('unsupported Markdown attribute processor for sentence projection')
     converter.inlinePatterns.register(
         TrackEntities(converter.inlinePatterns['entity'].pattern, converter), 'entity', 80)
     converter.preprocessors.register(TrackBlocks(converter), 'html_block', 20)
-    converter.treeprocessors.register(TrackAttributes(converter), 'attr_list', 8)
     converter.treeprocessors.register(ProjectContainers(converter), 'sentence_inputs', -3)
     html = converter.convert(text)
     if projection is None:

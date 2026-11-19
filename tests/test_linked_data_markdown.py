@@ -158,6 +158,19 @@ class TestMarkdownLinks(unittest.TestCase):
                 self.assertEqual(result.html, ordinary(source))
                 self.assertEqual(result.mentions, ())
 
+    def test_class_assignment_cannot_erase_entity_or_ordinary_roles(self):
+        for source in ('[cat](:felix){.ordinary class=citation}', '[cat](:felix){.ordinary class}',
+                       '[cat](https://example.org/){.entity class=citation}',
+                       '[cat](:felix){class=ordinary class=citation}'):
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(MarkdownLinkError, 'overwrote link role markers'):
+                    render(source)
+        for source in ('[cat](:felix){.ordinary .citation}', '[cat](:felix){class=citation .ordinary}'):
+            with self.subTest(source=source):
+                result = render(source)
+                self.assertEqual(result.html, ordinary(source))
+                self.assertEqual(result.mentions, ())
+
     def test_conflicting_roles_and_unimplemented_predicate_markers_fail(self):
         for markers in ('{.ordinary .entity}', '{.predicate}', '{.predicate .ordinary}'):
             with self.subTest(markers=markers):

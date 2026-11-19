@@ -5,7 +5,7 @@ from typing import Iterable, Mapping, Optional, Tuple, Union
 
 from .labels import LabelCandidate, LabelKind
 from .namespaces import NamespaceMap
-from .python_markdown import LinkDiagnostic, _install_link_processors
+from .python_markdown import LinkDiagnostic, _classes, _install_link_processors
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,6 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
         raise ValueError('language must be a nonempty validated language tag or None')
 
     import markdown
-    from markdown.extensions.attr_list import AttrListTreeprocessor, get_attrs_and_remainder
     from markdown.extensions.md_in_html import MarkdownInHtmlProcessor
     from markdown.inlinepatterns import HtmlInlineProcessor
     from markdown.treeprocessors import Treeprocessor
@@ -72,28 +71,15 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
     entities = {}
     labels = []
     raw_html = False
-    authored_roles = {}
 
-    class TrackPredicateRoles(AttrListTreeprocessor):
-        def assign_attrs(self, node, attrs_string, *, strict=False):
-            attrs, remainder = get_attrs_and_remainder(attrs_string)
-            if not (strict and remainder):
-                roles = authored_roles.setdefault(node, [])
-                roles.extend(marker for key, value in attrs if key in ('.', 'class')
-                             for marker in value.split() if marker in ('predicate', 'entity', 'ordinary'))
-            result = super().assign_attrs(node, attrs_string, strict=strict)
-            roles = authored_roles.get(node, ())
-            final = node.get('class', '').split()
-            if 'predicate' in roles and (
-                    roles.count('predicate') != final.count('predicate')
-                    or any(role in roles and role not in final for role in ('entity', 'ordinary'))):
-                raise ValueError(f'{source}: attribute list overwrote predicate role markers')
-            return result
+    def check_predicate_roles(roles, final):
+        if 'predicate' in roles and (
+                roles.count('predicate') != final.count('predicate')
+                or any(role in roles and role not in final for role in ('entity', 'ordinary'))):
+            raise ValueError(f'{source}: attribute list overwrote predicate role markers')
 
     if allow_predicates:
-        if type(converter.treeprocessors['attr_list']) is not AttrListTreeprocessor:
-            raise ValueError('unsupported Markdown attribute processor for sentence label collection')
-        converter.treeprocessors.register(TrackPredicateRoles(converter), 'attr_list', 8)
+        links.role_checks.append(check_predicate_roles)
 
     class TrackHtml(HtmlInlineProcessor):
         def handleMatch(self, match, data):
@@ -125,7 +111,7 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
                     return
                 mention = links.mentions.get(node)
                 if mention is not None:
-                    if 'predicate' in node.get('class', '').split():
+                    if 'predicate' in _classes(node):
                         return
                     # Only these descendants have a supported plain-text reading.
                     if any(child.tag not in ('em', 'strong') for child in node.iter()

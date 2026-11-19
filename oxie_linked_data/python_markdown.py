@@ -2,7 +2,7 @@
 import re
 from dataclasses import dataclass, field
 from html import escape, unescape
-from typing import Dict, Iterable, List, Mapping, Optional, Tuple, Union
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 from xml.etree.ElementTree import Element
 
 from .labels import LabelCatalog, LabelChoice
@@ -12,6 +12,12 @@ from .python_markdown_bare import BareDiagnostic, _install_bare_processors, _raw
 
 _SCHEME = re.compile(r'^([A-Za-z][A-Za-z0-9_.+-]*):')
 _ORDINARY_SCHEMES = frozenset(('http', 'https', 'mailto', 'tel', 'urn'))
+_ROLE_MARKERS = ('predicate', 'entity', 'ordinary')
+
+
+def _classes(node):
+    '''Return class tokens; attr_list may store a valueless ``class`` as None.'''
+    return (node.get('class') or '').split()
 
 
 class MarkdownLinkError(ValueError):
@@ -75,6 +81,10 @@ class MarkdownReferences:
 class _LinkState:
     mentions: Dict[Element, LinkMention] = field(default_factory=dict)
     diagnostics: List[LinkDiagnostic] = field(default_factory=list)
+    # Role markers as authored in attribute lists, before later classes apply.
+    roles: Dict[Element, List[str]] = field(default_factory=dict)
+    # Called with (authored roles, final classes) after each attribute list.
+    role_checks: List[Callable[[List[str], List[str]], None]] = field(default_factory=list)
 
 
 def _semantic(destination, namespaces):
@@ -138,11 +148,29 @@ def render_link_mentions(text: str, namespaces: NamespaceMap, *, source: str,
 
 
 def _install_link_processors(converter, namespaces, source, *, allow_predicates=False):
-    '''Attach one conversion's link handlers and return their state.'''
+    '''Attach one conversion's link handlers and return their state.
+
+    Attribute lists apply in order, so ``class=`` can replace an earlier
+    ``.ordinary`` or ``.entity``. Authored roles are recorded first and every
+    link must keep them; callers add stricter checks through ``role_checks``.
+    '''
+    from markdown.extensions.attr_list import AttrListTreeprocessor, get_attrs_and_remainder
     from markdown.treeprocessors import Treeprocessor
 
     original_destinations = {}
     state = _LinkState()
+
+    class TrackRoles(AttrListTreeprocessor):
+        def assign_attrs(self, node, attrs_string, *, strict=False):
+            attrs, remainder = get_attrs_and_remainder(attrs_string)
+            roles = state.roles.setdefault(node, [])
+            if not (strict and remainder):
+                roles.extend(marker for key, value in attrs if key in ('.', 'class')
+                             for marker in (value or '').split() if marker in _ROLE_MARKERS)
+            result = super().assign_attrs(node, attrs_string, strict=strict)
+            for check in state.role_checks:
+                check(roles, _classes(node))
+            return result
 
     class CaptureDestinations(Treeprocessor):
         def run(self, root):
@@ -157,7 +185,10 @@ def _install_link_processors(converter, namespaces, source, *, allow_predicates=
                     raise MarkdownLinkError('link was introduced after destination capture',
                                             source, index)
                 destination = unescape(element.get('href', ''))
-                markers = element.get('class', '').split()
+                markers = _classes(element)
+                if any(role not in markers for role in state.roles.get(element, ())):
+                    raise MarkdownLinkError('attribute list overwrote link role markers; '
+                                            'add other classes with .name', source, index)
                 if allow_predicates and markers.count('predicate') > 1:
                     raise MarkdownLinkError('expected exactly one predicate marker', source, index)
                 classes = set(markers)
@@ -176,6 +207,9 @@ def _install_link_processors(converter, namespaces, source, *, allow_predicates=
     # Capture after inline parsing but before attr_list; resolve after unescaping.
     # These stages are checked below and exercised with Oxie's extension profile.
     processors = converter.treeprocessors
+    if type(processors['attr_list']) is not AttrListTreeprocessor:
+        raise ValueError('unsupported Markdown attribute processor for linked-data links')
+    processors.register(TrackRoles(converter), 'attr_list', 8)
     processors.register(CaptureDestinations(converter), 'linked_data_capture', 9)
     processors.register(ResolveLinks(converter), 'linked_data_resolve', -1)
     stages = ('inline', 'linked_data_capture', 'attr_list', 'unescape', 'linked_data_resolve')

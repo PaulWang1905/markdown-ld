@@ -268,6 +268,37 @@ class TestMarkdownMetadata(OutputFixture, unittest.TestCase):
         header = 'Title: Cats\r\n"LinkedData": {version: 1} # consumed configuration\r\nTags: [cats]\r\n'
         self.assertEqual(self.compile(':felix', header).metadata, 'Title: Cats\r\nTags: [cats]\r\n')
 
+    def test_every_yaml_line_break_ends_the_removed_field(self):
+        for line_break in ('\r', '\x85', ' ', ' '):
+            for config in ('{version: 1}', f'{line_break}  version: 1'):
+                header = f'Title: Yojimbo\nLinkedData: {config}{line_break}Author: Karin\n'
+                with self.subTest(line_break=repr(line_break), config=repr(config)):
+                    self.assertEqual(self.compile(':felix', header).metadata, 'Title: Yojimbo\nAuthor: Karin\n')
+
+    def test_removing_the_only_field_leaves_a_valid_empty_header(self):
+        import yaml
+
+        headers = {'LinkedData: {version: 1}\n...\n': '',
+                   '# Lead\r\nLinkedData: {version: 1}\r\n...\r\n...\r\n': '# Lead\r\n',
+                   'LinkedData: {version: 1}\n... # end\n': ' # end\n',
+                   '---\nLinkedData: {version: 1}\n...\n': '---\n...\n',
+                   'Title: Cats\nLinkedData: {version: 1}\n...\n': 'Title: Cats\n...\n'}
+        for header, expected in headers.items():
+            with self.subTest(header=header):
+                metadata = self.compile(':felix', header).metadata
+                self.assertEqual(metadata, expected)
+                self.assertIn(yaml.safe_load(metadata), (None, {'Title': 'Cats'}))
+
+    def test_metadata_rewrite_that_changes_other_fields_is_refused(self):
+        def line_feed_only(text, index):
+            newline = text.find('\n', index)
+            return len(text) if newline < 0 else newline + 1
+
+        header = 'Title: Yojimbo\nLinkedData: {version: 1}\rAuthor: Karin\n'
+        with patch('oxie_linked_data.python_markdown_source._line_end', line_feed_only), \
+                self.assertRaisesRegex(MarkdownOutputError, 'would change other metadata'):
+            self.compile(':felix', header)
+
     def test_ordinary_documents_pass_through_even_outside_export_profile(self):
         body = '<div>raw</div>\n\n$math$ [reference][id]\n\n[id]: page.md'
         for header in (None, '', 'Title: Ordinary', '{Title: Ordinary}'):

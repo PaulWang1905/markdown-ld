@@ -321,6 +321,25 @@ class TestStatementRenderingFailures(unittest.TestCase):
                 with self.assertRaises(SentenceProjectionError):
                     render(body)
 
+    def test_styled_ordinary_link_never_becomes_a_registered_phrase_subject(self):
+        def analyze(body):
+            return analyze_statements(DocumentInput('cats.md', body, HEADER), extensions=DEFAULT_MARKDOWN_EXTENSIONS,
+                                      extension_configs=DEFAULT_MARKDOWN_EXTENSION_CONFIGS)
+
+        for attrs in ('{.ordinary class=citation}', '{.ordinary class}', '{.entity class=citation}'):
+            body = f'[Felix](:felix){attrs} is in :garden.'
+            for run in (analyze, render):
+                with self.subTest(attrs=attrs, run=run.__name__):
+                    with self.assertRaisesRegex(MarkdownLinkError, 'overwrote link role markers'):
+                        run(body)
+        for attrs in ('{.ordinary .citation}', '{class=citation .ordinary}'):
+            body = f'[Felix](:felix){attrs} is in :garden.'
+            with self.subTest(attrs=attrs):
+                self.assertEqual(analyze(body).assertions, ())
+                result = render(body)
+                self.assertEqual(result.assertions, ())
+                self.assertIn('href=":felix"', result.html)
+
     def test_marked_raw_html_error_never_enters_links_only_fallback(self):
         with patch('oxie_linked_data.rendering.render_link_mentions') as fallback:
             with self.assertRaises(SentenceProjectionError):
