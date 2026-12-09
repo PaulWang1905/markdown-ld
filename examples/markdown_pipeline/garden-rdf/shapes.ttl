@@ -1,0 +1,10 @@
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix ont: <https://example.org/vocab#> .
+
+ont:CatShape a sh:NodeShape ;
+    sh:targetClass ont:Cat ;
+    sh:property [
+        sh:path ont:locatedIn ;
+        sh:minCount 1 ;
+        sh:class ont:Place
+    ] .

@@ -171,6 +171,14 @@ class TestMarkdownLinks(unittest.TestCase):
                 self.assertEqual(result.html, ordinary(source))
                 self.assertEqual(result.mentions, ())
 
+    def test_class_attribute_names_on_links_must_be_lowercase(self):
+        # attr_list stores CLASS= as its own attribute, which HTML reads as class.
+        for source in ('[cat](:felix){CLASS=ordinary}', '[cat](:felix){Class="ordinary"}',
+                       '[cat](https://example.org/){.entity CLASS=x}'):
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(MarkdownLinkError, 'must be written in lowercase'):
+                    render(source)
+
     def test_conflicting_roles_and_unimplemented_predicate_markers_fail(self):
         for markers in ('{.ordinary .entity}', '{.predicate}', '{.predicate .ordinary}'):
             with self.subTest(markers=markers):

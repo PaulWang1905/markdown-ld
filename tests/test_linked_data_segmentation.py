@@ -260,6 +260,18 @@ class TestSegmentationRefusal(unittest.TestCase):
         with self.assertRaisesRegex(SegmentationError, 'apostrophe'):
             segment(["Chris'", ' crew left. ', *phrase()])
 
+    def test_abbreviations_match_any_case_unless_the_word_is_lowercase(self):
+        # A false boundary would separate "Not even ..." from the claim it negates.
+        for text in ('Not even Pvt. ', 'It is untrue that Cf. ', 'Not even MR. ', 'Not even dr. ',
+                     'Ibid. ', 'Approx. ', 'Messrs. ', 'Mme. ', 'Not even É. ', 'Ask PROF. '):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(SegmentationError, 'abbreviation or initial'):
+                    segment([text, *phrase()])
+        for text in ('The answer was no. ', 'We watched the sun. ', 'Ask the rep. ', 'He met McCoy. ',
+                     'It was 1954. ', 'Yul Brynner plays Lee. ', 'A pass is a col. '):
+            with self.subTest(text=text):
+                self.assertEqual(match(segment([text, *phrase()])[1].parts).assertion.triple, TRIPLE)
+
     def test_apostrophes_must_join_word_characters(self):
         self.assertEqual(len(segment(["Chris's crew hasn't left. ", *phrase()])), 2)
         for text in ("'Quoted' words. ", "The riders' horses. ", "Rock 'n' roll. ", '’Tis late. '):

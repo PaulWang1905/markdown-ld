@@ -1,8 +1,9 @@
-'''IRI-only statements and provenance, independent of Markdown and RDF parsers.'''
+'''Explicit sentence statements and assertion provenance, independent of parsers.'''
 from dataclasses import dataclass
-from typing import Tuple
+from typing import Tuple, Union
 
 from .namespaces import NamespaceError, NamespaceMap
+from .rdf_terms import RdfTriple
 
 
 class StatementError(ValueError):
@@ -25,7 +26,7 @@ class IriTriple:
     '''One resource-to-resource statement with three expanded HTTP(S) IRIs.
 
     This is the initial sentence subset, not a general RDF term model.
-    Literals, blank nodes, and other IRI schemes need separate future support.
+    Structured inputs use RdfTriple for literals, blank nodes and other schemes.
     Identity uses exact strings; labels and provenance do not participate.
     Construction validates identifiers, not sentence meaning or factual truth.
     '''
@@ -66,14 +67,14 @@ class AssertionOccurrence:
     record does not verify that sources exist or that a sentence was parsed.
     '''
 
-    triple: IriTriple
+    triple: Union[IriTriple, RdfTriple]
     source: str
     ordinal: int
     rule_sources: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if not isinstance(self.triple, IriTriple):
-            raise StatementError('triple', 'must be an IriTriple')
+        if not isinstance(self.triple, (IriTriple, RdfTriple)):
+            raise StatementError('triple', 'must be an IriTriple or RdfTriple')
         if not isinstance(self.source, str) or not self.source.strip():
             raise StatementError('source', 'must be a nonempty string')
         if (not isinstance(self.ordinal, int) or isinstance(self.ordinal, bool)

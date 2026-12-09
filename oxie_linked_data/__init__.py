@@ -1,7 +1,7 @@
 '''
 Linked-data primitives independent of Oxie's site generator.
 
-The initial API resolves namespaces, display labels, and phrases; Markdown comes later.
+Compiler, Markdown adapters and graph exporters are available from their own modules.
 '''
 from .labels import (
     LabelCandidate, LabelCatalog, LabelChoice, LabelConflictError, LabelKind,

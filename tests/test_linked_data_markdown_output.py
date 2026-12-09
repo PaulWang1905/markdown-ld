@@ -130,11 +130,78 @@ sentence_triples:
         self.assertEqual(result.markdown, 'Read [literal](:felix){.custom} and Felix.')
         self.assertEqual(len(result.mentions), 1)
 
+    def test_forward_reference_links_edit_one_definition_and_record_each_use(self):
+        first = '[**the cat**][Cat  ID]{.entity .pet}'
+        second = '[another name][cat id]'
+        body = f'猫 {first} and {second}.\r\n\r\n[CAT ID]:  <:felix> "Cat title"\r\n'
+        result = self.compile(body, REFERENCES)
+        self.assertEqual(result.markdown, body.replace('.entity .pet', '.pet').replace(
+            '<:felix>', '<' + BASE + 'felix>'))
+        self.assertEqual([(m.start, m.end, m.mention.spelling) for m in result.mentions], [
+            (body.index(first), body.index(first) + len(first), ':felix'),
+            (body.index(second), body.index(second) + len(second), ':felix'),
+        ])
+        self.assertEqual([body[e.start:e.end] for e in result.edits], ['{.entity .pet}', '<:felix>'])
+
+    def test_collapsed_and_shortcut_references_preserve_original_uses_and_shared_images(self):
+        for use in ('[FELIX][]', '[FELIX]'):
+            with self.subTest(use=use):
+                body = f'{use} and {use}.\r\n\r\n[Felix]: :felix "The cat"'
+                doc = self.compile(body, REFERENCES)
+                self.assertEqual(doc.markdown, body.replace(':felix', '<' + BASE + 'felix>'))
+                self.assertEqual([body[m.start:m.end] for m in doc.mentions], [use, use])
+                mixed = self.compile('![Felix] and ' + body, REFERENCES)
+                self.assertEqual(mixed.markdown, '![Felix] and ' + body.replace(
+                    use, '[FELIX](<' + BASE + 'felix> "The cat")'))
+
+    def test_reference_definitions_before_marked_claim_preserve_direction_and_occurrences(self):
+        claim = '[Felix][cat] [is *in*][where]{.predicate} [the garden][place].'
+        definitions = '[cat]: :felix\n[where]: ont:locatedIn\n[place]: :garden'
+        body = definitions + '\n\n' + claim + '\n\n' + claim
+        result = self.compile(body, 'LinkedData: {version: 1, sentence_triples: {mode: marked}}')
+        self.assertEqual(result.markdown, ('[cat]: <' + BASE + 'felix>\n[where]: <' + PREDICATE +
+                                          '>\n[place]: <' + BASE + 'garden>\n\n') +
+                         '\n\n'.join([claim.replace('{.predicate}', '')] * 2))
+        self.assertEqual([(a.triple.subject, a.triple.predicate, a.triple.object, a.ordinal)
+                          for a in result.assertions], [(BASE + 'felix', PREDICATE, BASE + 'garden', n)
+                                                         for n in (1, 2)])
+        self.assertEqual([m.role for m in result.mentions], ['entity', 'predicate', 'entity'] * 2)
+
+    def test_shared_definition_keeps_ordinary_link_and_image_destinations(self):
+        for literal in ('[as written][cat]{.ordinary}', '![picture][cat]'):
+            with self.subTest(literal=literal):
+                body = f'[**Felix**][cat] and {literal}.\n\n[cat]: :felix (A "cat")'
+                result = self.compile(body, REFERENCES)
+                self.assertEqual(result.markdown, body.replace('[**Felix**][cat]',
+                    '[**Felix**](<' + BASE + 'felix> "A &quot;cat&quot;")').replace('{.ordinary}', ''))
+                self.assertEqual([body[m.start:m.end] for m in result.mentions], ['[**Felix**][cat]'])
+
+    def test_code_and_unused_definitions_do_not_contribute_reference_mentions(self):
+        examples = ('`[look][cat]`\n\n```md\n[cat]: :wrong\n[look][cat]\n```\n\n'
+                    '    [cat]: :wrong\n    [look][cat]\n\n')
+        body = examples + '[look][cat] and [page][web]\n\n[cat]: :felix\n[web]: /notes\n[unused]: :garden'
+        result = self.compile(body, REFERENCES)
+        self.assertEqual(result.markdown, body.replace('[cat]: :felix', '[cat]: <' + BASE + 'felix>'))
+        self.assertEqual([m.start for m in result.mentions], [len(examples)])
+
     def test_plain_markdown_structure_and_line_endings_are_preserved(self):
         body = '# :felix\r\n\r\nNotes about **:felix** and *:garden*.\r\n\r\n> :felix\r\n\r\n- :garden\r\n'
         result = self.compile(body, REFERENCES)
         self.assertEqual(result.markdown, '# Felix\r\n\r\nNotes about **Felix** and *the garden*.\r\n\r\n> Felix\r\n\r\n- the garden\r\n')
         self.assertEqual(result.assertions, ())
+
+    def test_nested_item_markers_have_real_ranges_while_indented_examples_stay_literal(self):
+        nested = '    - '+CLAIM
+        deeper = '        1. '+CLAIM
+        literal = '                    - '+CLAIM
+        body = '- Outer.\r\n'+nested+'\r\n'+deeper+'\r\n\r\n'+literal
+        doc = self.compile(body)
+        self.assertEqual([body[row.start:row.end] for row in doc.assertion_sources], [CLAIM, CLAIM])
+        self.assertEqual([m.start for m in doc.mentions if m.mention.spelling == ':felix'],
+                         [body.index(CLAIM), body.index(CLAIM, body.index(CLAIM)+1)])
+        self.assertEqual(doc.markdown, body.replace(CLAIM, 'Felix is in the garden.', 2))
+        code = self.compile('    - '+CLAIM, REFERENCES)
+        self.assertEqual((code.mentions, code.markdown), ((), '    - '+CLAIM))
 
     def test_tables_lists_headings_and_horizontal_rules_survive(self):
         for body, expected in (
@@ -268,6 +335,25 @@ class TestMarkdownMetadata(OutputFixture, unittest.TestCase):
         header = 'Title: Cats\r\n"LinkedData": {version: 1} # consumed configuration\r\nTags: [cats]\r\n'
         self.assertEqual(self.compile(':felix', header).metadata, 'Title: Cats\r\nTags: [cats]\r\n')
 
+    def test_kept_scalar_and_indented_comment_ownership(self):
+        form = 'Summary: |+\n  A cat.\n\nLinkedData:\n  version: 1\n  # local comment\n\nTags: [cats]\n'
+        for newline in ('\n', '\r\n'):
+            header = form.replace('\n', newline)
+            self.assertEqual(self.compile('Text.', header).metadata,
+                             'Summary: |+\n  A cat.\n\nTags: [cats]\n'.replace('\n', newline))
+        header = 'LinkedData:\n  version: 1\n\n  # local\n# Host note\nTags: []'
+        self.assertEqual(self.compile('Text.', header).metadata, '# Host note\nTags: []')
+
+    def test_quotes_and_braces_inside_link_attribute_values(self):
+        body = """[cat](:felix){.entity data-x=it's title='a}b'} and :garden."""
+        result = self.compile(body, REFERENCES)
+        self.assertEqual(result.markdown, body.replace('(:felix)', '(<' + BASE + 'felix>)')
+                         .replace('.entity ', '').replace(':garden.', 'the garden.'))
+        odd = """[page](/page){data-x=it's title='a}b' :felix} and :garden."""
+        result = render_statements(DocumentInput('odd', odd, REFERENCES), workspace=self.workspace)
+        self.assertIn('title="a}b"', result.html)
+        self.assertEqual([item.spelling for item in result.mentions], [':garden'])
+
     def test_every_yaml_line_break_ends_the_removed_field(self):
         for line_break in ('\r', '\x85', ' ', ' '):
             for config in ('{version: 1}', f'{line_break}  version: 1'):
@@ -379,7 +465,7 @@ class TestMarkdownBatch(OutputFixture, unittest.TestCase):
     def test_late_unsupported_source_returns_no_partial_batch(self):
         returned = []
         docs = [DocumentInput('good.md', CLAIM, SENTENCES),
-                DocumentInput('bad.md', '[cat][id]\n\n[id]: :felix', REFERENCES)]
+                DocumentInput('bad.md', '[cat][missing]', REFERENCES)]
         with self.assertRaises(MarkdownOutputError):
             returned.append(compile_markdown(docs, workspace=self.workspace))
         self.assertEqual(returned, [])
@@ -423,7 +509,7 @@ class TestMarkdownBatch(OutputFixture, unittest.TestCase):
         code = f'''import sys
 sys.path.insert(0, {str(root)!r})
 from oxie_linked_data.markdown_output import compile_markdown, MarkdownCompilation
-assert all(name not in sys.modules for name in ('markdown', 'yaml', 'oxie', 'rdflib', 'pymdownx'))
+assert all(name not in sys.modules for name in ('markdown', 'yaml', 'oxie', 'rdflib', 'pyoxigraph', 'pymdownx'))
 '''
         result = subprocess.run([sys.executable, '-I', '-S', '-c', code], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -432,7 +518,7 @@ assert all(name not in sys.modules for name in ('markdown', 'yaml', 'oxie', 'rdf
 class TestMarkdownRefusals(OutputFixture, unittest.TestCase):
     def test_unsupported_active_syntax_is_explicitly_refused(self):
         bodies = ('<span>:felix</span>', '<div>raw</div>\n\n:felix',
-                  '[cat][id]\n\n[id]: :felix', '$:felix$', r'\(:felix\)',
+                  '$:felix$', r'\(:felix\)',
                   '~~:felix~~', '***:felix***', ':felix{.custom}',
                   '[cat](:felix){class="entity custom"}',
                   '```\n:felix', '` :felix',
@@ -440,6 +526,34 @@ class TestMarkdownRefusals(OutputFixture, unittest.TestCase):
         for body in bodies:
             with self.subTest(body=body), self.assertRaises(MarkdownOutputError):
                 self.compile(body, REFERENCES)
+
+    def test_valueless_class_attributes_are_refused_without_crashing(self):
+        for body in ('[Site](https://example.org/){class} here.', '[cat](:felix){class}',
+                     '[cat](:felix){.custom class}'):
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(MarkdownOutputError, 'dot class markers'):
+                    self.compile(body, REFERENCES)
+
+    def test_destination_attribute_errors_include_the_source_in_each_public_api(self):
+        for attrs in ('{HREF="/index"}', '{Href="/index"}', '{href}'):
+            body = f'[ordinary](/notes) and [Felix](:felix){attrs} is in :garden.'
+            document = DocumentInput('links.md', body, SENTENCES)
+            for run, argument in ((analyze_statements, document), (render_statements, document),
+                                  (compile_markdown, [document])):
+                with self.subTest(attrs=attrs, run=run.__name__):
+                    with self.assertRaises(MarkdownLinkError) as caught:
+                        run(argument, workspace=self.workspace)
+                    self.assertEqual((caught.exception.source, caught.exception.link_index), ('links.md', 2))
+
+    def test_uncertain_reference_forms_refuse_the_batch(self):
+        for body in ('[cat][]', '[cat]', '[word][undefined]',
+                     '[word][cat]\n\n[cat]: :felix\n[CAT]: :garden',
+                     '[word][cat]\n\n[cat]:\n:felix', '[word][cat]\n\n[cat]: :felix\n"title"',
+                     '[word][cat]\r\n\r\n[cat]: :felix\r\n    "continued title"',
+                     '[word][cat]\n\n    [cat]: :felix', '[word][cat]\n\n```\n[cat]: :felix\n```'):
+            with self.subTest(body=body), self.assertRaises(MarkdownOutputError):
+                compile_markdown([DocumentInput('good.md', CLAIM, SENTENCES),
+                                  DocumentInput('uncertain.md', body, REFERENCES)], workspace=self.workspace)
 
     def test_source_layout_disagreement_refuses_output_instead_of_guessing_positions(self):
         # Python-Markdown treats this as continuation prose, not indented code.
@@ -457,6 +571,12 @@ class TestMarkdownRefusals(OutputFixture, unittest.TestCase):
                             ('# ' + MARKED, StatementAnalysisError)):
             with self.subTest(body=body), self.assertRaises(error):
                 self.compile(body)
+
+    def test_unicode_line_separator_does_not_split_v1_lines_or_definitions(self):
+        spaced = self.compile('Hello\u2028    :felix\n', REFERENCES)
+        self.assertEqual(spaced.markdown, 'Hello\u2028    Felix\n')
+        title = self.compile('[Felix][f]\n\n[f]: :felix "a\u2028b"\n', REFERENCES)
+        self.assertIn('[f]: <https://example.org/#felix> "a\u2028b"', title.markdown)
 
     def test_legacy_html_renderer_retains_raw_html_fallback(self):
         original = DocumentInput('cats.md', CLAIM + '\n\n<span>raw</span>', SENTENCES)

@@ -2,6 +2,7 @@
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Optional, Tuple
 
 from .labels import LabelCandidate, LabelKind
@@ -44,6 +45,7 @@ class Workspace:
     language: Optional[str]
     terms: Tuple[WorkspaceTerm, ...]
     relations: Tuple[RelationDefinition, ...] = ()
+    content_digest: Optional[str] = None
 
     @property
     def labels(self) -> Tuple[LabelCandidate, ...]:
@@ -238,4 +240,4 @@ def load_workspace(text: str, *, source: str) -> Workspace:
             settings = reader.fields(fields['sentence_triples'], 'sentence_triples', ('relations',))
             if 'relations' in settings:
                 relations = _read_relations(reader, settings['relations'], namespaces, language)
-        return Workspace(namespaces, language, terms, relations)
+        return Workspace(namespaces, language, terms, relations, sha256(text.encode()).hexdigest())

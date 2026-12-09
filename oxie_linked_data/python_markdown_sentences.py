@@ -8,6 +8,9 @@ from .labels import LabelCatalog
 from .namespaces import NamespaceMap
 from .python_markdown import LinkDiagnostic, ReferenceMention, _classes, _install_link_processors
 from .python_markdown_bare import BareDiagnostic, _install_bare_processors
+from .rdfa import RdfaError, html_attributes, validate_wording
+from .segmentation import SegmentationError, segment_sentences
+from .statements import IriTriple
 from .sentences import ReferenceOrigin, SentencePart, SentenceReference, UnsupportedInline
 
 
@@ -35,6 +38,7 @@ class ProjectionDiagnostic:
 class MarkdownSentenceInputs:
     containers: Tuple[SentenceContainer, ...]
     diagnostics: Tuple[Union[LinkDiagnostic, BareDiagnostic, ProjectionDiagnostic], ...] = ()
+    rdfa: Tuple[IriTriple, ...] = ()
 
 
 class SentenceProjectionError(ValueError):
@@ -98,8 +102,11 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
 
     converter = markdown.Markdown(extensions=[*profile, 'attr_list'],
                                   extension_configs=deepcopy(dict(extension_configs or {})))
-    links = _install_link_processors(converter, namespaces, source, allow_predicates=True)
+    links = _install_link_processors(converter, namespaces, source, allow_predicates=True, allow_rdfa=True)
     bare = _install_bare_processors(converter, namespaces, source, LabelCatalog(), None, None)
+    explicit = []
+    explicit_nodes = []
+    wording_diagnostics = []
     entities = {}
     containers = []
     reference_nodes = {}
@@ -177,7 +184,7 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
             parts = [UnsupportedInline('container:' + blocked), *parts]
         containers.append(SentenceContainer(source, len(containers) + 1, context, tuple(parts)))
 
-    def finish():
+    def finish(root=None):
         nonlocal projection
         if raw_blocks or bare.inline_html:
             projection = MarkdownSentenceInputs((), (*links.diagnostics, ProjectionDiagnostic(
@@ -186,12 +193,13 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
             if bare.errors:
                 raise next(iter(bare.errors.values()))
             projection = MarkdownSentenceInputs(tuple(containers), (
-                *links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics))))
+                *links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics)),
+                *wording_diagnostics), tuple(explicit))
         if on_project is not None:
             if raw_blocks or bare.inline_html:
-                on_project(projection, {}, {}, {})
+                on_project(projection, {}, {}, {}, (), root, decoded)
             else:
-                on_project(projection, reference_nodes, bare.mentions, mentions)
+                on_project(projection, reference_nodes, bare.mentions, mentions, explicit_nodes, root, decoded)
 
     class ProjectContainers(Treeprocessor):
         def run(self, root):
@@ -205,10 +213,15 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                     item = bare.mentions[node]
                     mentions[node] = ReferenceMention(source, len(mentions) + 1, 'bare',
                                                        item.spelling, item.iri, item.label)
-                if any(name in node.attrib for name in (
-                        'about', 'property', 'resource', 'rel', 'rev', 'typeof',
-                        'datatype', 'content', 'vocab', 'prefix', 'inlist')):
-                    raise SentenceProjectionError('RDFa attributes require a separate statement adapter',
+                rdfa_keys = {key.lower() for key in node.attrib} & {
+                    'about', 'property', 'resource', 'rel', 'rev', 'typeof',
+                    'datatype', 'content', 'vocab', 'prefix', 'inlist'}
+                if node in links.rdfa:
+                    triple, anchor = links.rdfa[node]
+                    if node.attrib != html_attributes(triple, anchor):
+                        raise RdfaError(f'{source}: attribute list changed an explicit RDFa span')
+                elif rdfa_keys:
+                    raise SentenceProjectionError('RDFa attributes require a complete explicit sentence span',
                                                   source)
                 if 'predicate' in _classes(node):
                     if node.tag != 'a' or node not in links.mentions:
@@ -216,6 +229,8 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                                                       source)
                     predicate_nodes.add(node)
             if raw_blocks or bare.inline_html:
+                if links.rdfa:
+                    raise RdfaError(f'{source}: raw HTML prevents validation of RDFa sentences')
                 if predicate_nodes:
                     raise SentenceProjectionError('raw HTML prevents validation of marked predicates',
                                                   source)
@@ -232,11 +247,35 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                 elif node.tag == 'li' and context != 'blockquote':
                     context = 'list_item'
                 if node.tag in prose or node.tag == 'li':
-                    if context != 'blockquote':
-                        context = prose.get(node.tag) or context
+                    context = prose.get(node.tag) or context
                     parts = text_parts(node.text)
-                    for child in node:
-                        if node.tag == 'li' and child.tag in blocks:
+                    for index, child in enumerate(node):
+                        if child in links.rdfa:
+                            if blocked or context not in ('paragraph', 'list_item', 'blockquote'):
+                                raise RdfaError(f'{source}: unsupported RDFa sentence container')
+                            if any(n is not child and (n.tag not in ('a', 'em', 'strong', 'span')
+                                   or n in links.rdfa or n in predicate_nodes)
+                                   for n in child.iter()):
+                                raise RdfaError(f'{source}: nested or unsupported RDFa sentence markup')
+                            if parts and any(not isinstance(p, str) or p.strip() for p in parts):
+                                try:
+                                    segment_sentences(parts, language='en')
+                                except SegmentationError as error:
+                                    raise RdfaError(f'{source}: preceding prose qualifies the RDFa sentence') from error
+                                if not isinstance(parts[-1], str) or not parts[-1][-1:].isspace():
+                                    raise RdfaError(f'{source}: missing RDFa sentence boundary')
+                            if (child.tail and not child.tail[0].isspace()) or (not child.tail and index + 1 < len(node)):
+                                raise RdfaError(f'{source}: missing RDFa sentence boundary')
+                            wording = decoded(''.join(child.itertext()))
+                            validate_wording(wording, source)
+                            if set(wording.lower().split()) & {'not', 'never', 'no'}:
+                                wording_diagnostics.append(ProjectionDiagnostic(source, 'rdfa_wording',
+                                    'negative wording in an explicitly asserted positive RDFa triple'))
+                            explicit.append(links.rdfa[child][0])
+                            explicit_nodes.append(child)
+                            emit(parts, context, blocked)
+                            parts = []
+                        elif node.tag == 'li' and child.tag in blocks:
                             emit(parts, context, blocked)
                             parts = []
                             visit(child, context, blocked)
@@ -254,9 +293,11 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                     visit(child, context, blocked)
 
             visit(root)
+            if len(explicit) != len(links.rdfa):
+                raise RdfaError(f'{source}: RDFa sentence is nested inside unsupported markup')
             if predicate_nodes - represented_predicates:
                 raise SentenceProjectionError('predicate marker is inside unsupported content', source)
-            finish()
+            finish(root)
 
     if type(converter.inlinePatterns['entity']) is not HtmlInlineProcessor:
         raise ValueError('unsupported Markdown entity processor for sentence projection')

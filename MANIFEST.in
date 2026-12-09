@@ -1,3 +1,6 @@
 include LICENSE README.md
 recursive-include tests *.py
 recursive-include dev_notes *.md *.json *.txt
+include examples/markdown_pipeline/run.py examples/markdown_pipeline/build_oxie.py examples/markdown_pipeline/entity_pages.py
+recursive-include examples/markdown_pipeline/basic *.md *.yaml
+recursive-include examples/markdown_pipeline/garden-rdf *.md *.ttl

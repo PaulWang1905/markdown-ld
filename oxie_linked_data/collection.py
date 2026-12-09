@@ -8,7 +8,8 @@ from .workspace import Workspace
 
 def collect_labels(documents: Iterable[Optional[DocumentMetadata]] = (), *,
                    workspace: Optional[Workspace] = None,
-                   occurrence_labels: Iterable[LabelCandidate] = ()) -> LabelCatalog:
+                   occurrence_labels: Iterable[LabelCandidate] = (),
+                   rdf_labels: Iterable[LabelCandidate] = ()) -> LabelCatalog:
     '''Build a fresh catalogue from a workspace and included document metadata.
 
     Pass loaded metadata with unique source IDs; None denotes an unopted document
@@ -43,5 +44,10 @@ def collect_labels(documents: Iterable[Optional[DocumentMetadata]] = (), *,
             raise TypeError('occurrence_labels must contain LabelCandidate records')
         if candidate.kind != LabelKind.OCCURRENCE:
             raise ValueError('occurrence_labels must use the OCCURRENCE tier')
+        candidates.append(candidate)
+    for candidate in rdf_labels:
+        if not isinstance(candidate, LabelCandidate) or candidate.kind not in (
+                LabelKind.SKOS_PREFERRED, LabelKind.RDFS_LABEL):
+            raise ValueError('rdf_labels requires explicitly asserted RDF label candidates')
         candidates.append(candidate)
     return LabelCatalog(candidates)

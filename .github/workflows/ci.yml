@@ -35,3 +35,27 @@ jobs:
           assert version('oxield') == '0.1.0a1'
           assert render_statements(DocumentInput('plain.md', 'Hello.')).html == '<p>Hello.</p>'
           PY
+
+  distribution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the sdist and its wheel
+        run: |
+          python -m pip install build
+          python -m build --outdir "$RUNNER_TEMP/oxield-dist"
+      - name: Run README examples in both installed environments
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv runtime
+          runtime/bin/python -m pip install oxield-dist/*.whl
+          runtime/bin/python -I -c "from importlib.util import find_spec; assert all(find_spec(p) is None for p in ('pyoxigraph', 'rdflib', 'pymdownx', 'pyshacl'))"
+          runtime/bin/python -I "$GITHUB_WORKSPACE/tests/check_installed_examples.py"
+          python -m venv rdf
+          archive=(oxield-dist/*.tar.gz)
+          rdf/bin/python -m pip install "oxield[rdf,markdown,shacl] @ file://$PWD/${archive[0]}"
+          rdf/bin/python -I -c "import pyoxigraph, rdflib, pymdownx, pyshacl"
+          rdf/bin/python -I "$GITHUB_WORKSPACE/tests/check_installed_examples.py"

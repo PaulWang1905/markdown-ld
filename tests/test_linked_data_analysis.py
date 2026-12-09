@@ -260,6 +260,16 @@ class TestAnalysisDiagnostics(unittest.TestCase):
         self.assertEqual([item.ordinal for item in result.assertions], [2])
         self.assertEqual([item.code for item in statement_diagnostics(result)], ['unmatched_sentence'])
 
+    def test_an_unlisted_case_of_an_abbreviation_cannot_split_a_negation_from_its_claim(self):
+        for prefix in ('Not even Pvt. ', 'It is untrue that Cf. ', 'Not even MR. ', 'Not even dr. '):
+            with self.subTest(prefix=prefix):
+                result = analyze(prefix + BARE)
+                self.assertEqual(result.assertions, ())
+                self.assertEqual([item.code for item in statement_diagnostics(result)],
+                                 ['unsupported_boundary'])
+                with self.assertRaises(StatementAnalysisError):
+                    analyze(prefix + MARKED, metadata=HEADER.replace('registered_phrases', 'marked'))
+
     def test_boundary_refusal_does_not_prevent_other_containers_from_being_analyzed(self):
         result = analyze('Dr. ' + BARE + '\n\n' + BARE)
         self.assertEqual([item.triple for item in result.assertions], [TRIPLE])

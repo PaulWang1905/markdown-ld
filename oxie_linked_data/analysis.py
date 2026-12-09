@@ -1,6 +1,6 @@
 '''Analyze controlled statements in one document snapshot without rendering.'''
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Mapping, Optional, Tuple, Union
 
 from .compiler import DocumentInput
@@ -10,12 +10,14 @@ from .python_markdown_bare import BareDiagnostic
 from .python_markdown_sentences import (
     MarkdownSentenceInputs, ProjectionDiagnostic, project_sentence_inputs,
 )
+from .rdfa import RdfaError
 from .relations import RelationRegistry
 from .segmentation import (
     SEGMENTATION_PROFILE, InlinePosition, SegmentationError, SentenceSegment, segment_sentences,
 )
 from .sentences import SentenceError, SentenceReference, match_sentence
 from .statements import AssertionOccurrence
+from .structured import read_structured_body
 from .workspace import Workspace
 
 
@@ -51,11 +53,13 @@ class StatementAnalysis:
     candidates: Tuple[AnalyzedCandidate, ...] = ()
     diagnostics: Tuple[AnalysisDiagnostic, ...] = ()
     segmentation_profile: str = SEGMENTATION_PROFILE
+    explicit_assertions: Tuple[AssertionOccurrence, ...] = ()
 
     @property
     def assertions(self) -> Tuple[AssertionOccurrence, ...]:
         '''Retain all assertion occurrences, including repeated identical facts.'''
-        return tuple(item.assertion for item in self.candidates if item.assertion is not None)
+        return (*tuple(item.assertion for item in self.candidates if item.assertion is not None),
+                *self.explicit_assertions)
 
 
 class StatementAnalysisError(ValueError):
@@ -90,9 +94,10 @@ def analyze_statements(document: DocumentInput, *, workspace: Optional[Workspace
     metadata, profile, configs = _prepare_analysis(document, workspace, extensions, extension_configs)
     if metadata is None:
         return StatementAnalysis(document.source, None, None)
-    projection = project_sentence_inputs(document.body, metadata.namespaces, source=document.source,
+    structured = read_structured_body(document, metadata, extensions=profile, extension_configs=configs)
+    projection = project_sentence_inputs(structured.prose, metadata.namespaces, source=document.source,
                                          extensions=profile, extension_configs=configs)
-    return _analyze_projection(document.source, metadata, projection)
+    return _analyze_projection(document.source, metadata, projection, structured)
 
 
 def _prepare_analysis(document, workspace, extensions, extension_configs):
@@ -115,7 +120,7 @@ def _prepare_analysis(document, workspace, extensions, extension_configs):
     return metadata, profile, configs
 
 
-def _analyze_projection(source, metadata, projection):
+def _analyze_projection(source, metadata, projection, structured=None):
     '''Validate the complete projection before any caller applies display choices.'''
     registry = RelationRegistry(metadata.relations)
     diagnostics = [*metadata.diagnostics, *projection.diagnostics]
@@ -165,4 +170,11 @@ def _analyze_projection(source, metadata, projection):
                 diagnostics.append(StatementDiagnostic(source, container.ordinal,
                                                         'unmatched_sentence', result.diagnostic,
                                                         segment.start, ordinal))
-    return StatementAnalysis(source, metadata, projection, tuple(candidates), tuple(diagnostics))
+    explicit = (tuple(replace(a, ordinal=len(candidates) + a.ordinal) for a in structured.assertions)
+                if structured else ())
+    if projection.rdfa and metadata.language != 'en':
+        raise RdfaError(f'{source}: RDFa sentence validation requires language en')
+    explicit += tuple(AssertionOccurrence(triple, source, len(candidates) + len(explicit) + index)
+                      for index, triple in enumerate(projection.rdfa, 1))
+    return StatementAnalysis(source, metadata, projection, tuple(candidates), tuple(diagnostics),
+                             explicit_assertions=explicit)

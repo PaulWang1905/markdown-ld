@@ -6,9 +6,11 @@ from typing import Iterable, Mapping, Optional, Tuple, Union
 from .collection import collect_labels
 from .labels import LabelCatalog
 from .metadata import DocumentMetadata, PrefixOverride, load_document_metadata
+from .namespaces import _http_iri
 from .python_markdown import LinkDiagnostic, ReferenceMention, render_mentions
 from .python_markdown_bare import BareDiagnostic
 from .python_markdown_labels import LabelDiagnostic, collect_link_labels
+from .structured import read_structured_body
 from .workspace import Workspace
 
 
@@ -34,8 +36,11 @@ class DocumentInput:
     source: str
     body: str
     metadata: Optional[str] = None
+    canonical_iri: Optional[str] = None
 
     def __post_init__(self) -> None:
+        if self.canonical_iri is not None:
+            _http_iri(self.canonical_iri)
         if not isinstance(self.source, str) or not self.source.strip():
             raise ValueError('source must be a nonempty string identifier')
         if not isinstance(self.body, str):
@@ -113,6 +118,7 @@ def compile_references(documents: Iterable[DocumentInput], *,
     for document, context in zip(snapshots, contexts):
         analysis = None
         if context is not None:
+            read_structured_body(document, context, extensions=body_profile, extension_configs=configs, references_only=True)
             analysis = collect_link_labels(
                 document.body, context.namespaces, source=document.source, language=context.language,
                 extensions=body_profile, extension_configs=deepcopy(configs))

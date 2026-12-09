@@ -109,9 +109,30 @@ def _escape_label(text):
     return escape(text, quote=False).replace('\x02', '&#2;').replace('\x03', '&#3;')
 
 
+def _attribute_ranges(text):
+    '''Find closing braces using the same key/value quoting as attr_list.'''
+    from markdown.extensions.attr_list import get_attrs_and_remainder
+
+    cursor = 0
+    while True:
+        start = text.find('{', cursor)
+        if start < 0:
+            break
+        end = text.find('\n', start + 1)
+        if end < 0:
+            end = len(text)
+        _, tail = get_attrs_and_remainder(text[start + 1:end])
+        if tail:
+            cursor = end - len(tail) + 1
+            yield start, cursor
+        else:
+            cursor = end
+
+
 def _install_bare_processors(converter, namespaces, source, labels, language, workspace_language):
     '''Attach one conversion's bare-reference handlers and return their state.'''
     from markdown import inlinepatterns
+    from markdown.extensions.footnotes import NBSP_PLACEHOLDER
     from markdown.inlinepatterns import HtmlInlineProcessor, InlineProcessor
     from markdown.treeprocessors import Treeprocessor
     from markdown.util import AtomicString, INLINE_PLACEHOLDER_RE
@@ -119,12 +140,6 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
     # The semantic escape also works without PyMdown's extra escape support.
     # Copy the list so ordinary Markdown instances keep their existing dialect.
     converter.ESCAPED_CHARS = [*converter.ESCAPED_CHARS, ':']
-    # attr_list's BASE_RE runs to the last brace on a line. attr_list applies it
-    # per element tail, but this buffer holds the whole inline run, so the
-    # greedy form would hide every reference between two attribute lists.
-    # End at the first brace outside a complete quoted value; an unmatched
-    # quote still protects through the brace, as attr_list consumes it too.
-    attributes = re.compile(r'''\{:?[ ]*(?:"[^"\n]*"|'[^'\n]*'|[^}\n])+\}''')
     records = {}
     state = _BareState()
 
@@ -144,6 +159,10 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
         def handleMatch(self, match, data):
             if state.inline_html:
                 return None, None, None
+            # Footnotes appends a generated nonbreaking space before the return
+            # link. Its placeholder is whitespace at the end of authored prose.
+            if NBSP_PLACEHOLDER in data:
+                data = data.replace(NBSP_PLACEHOLDER, ' ' * len(NBSP_PLACEHOLDER))
             candidate = next(_iter_bare_candidates(
                 data, source='<inline buffer>', start=match.start(), end=len(data)), None)
             if candidate is None or candidate.start != match.start() or candidate.escaped:
@@ -152,8 +171,7 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
             # width while preventing them from falsely terminating its range.
             url_text = INLINE_PLACEHOLDER_RE.sub(lambda item: 'x' * len(item.group()), data)
             if (any(item.start() <= candidate.start < item.end() for item in _URL.finditer(url_text))
-                    or any(item.start() <= candidate.start < item.end()
-                           for item in attributes.finditer(data))):
+                    or any(start <= candidate.start < stop for start, stop in _attribute_ranges(data))):
                 return None, None, None
             prefix = candidate.spelling.partition(':')[0]
             if prefix and prefix not in namespaces.bindings:

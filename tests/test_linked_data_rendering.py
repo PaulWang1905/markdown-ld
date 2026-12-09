@@ -332,6 +332,12 @@ class TestStatementRenderingFailures(unittest.TestCase):
                 with self.subTest(attrs=attrs, run=run.__name__):
                     with self.assertRaisesRegex(MarkdownLinkError, 'overwrote link role markers'):
                         run(body)
+        for attrs in ('{CLASS=ordinary}', '{Class="ordinary"}'):
+            body = f'[Felix](:felix){attrs} is in :garden.'
+            for run in (analyze, render):
+                with self.subTest(attrs=attrs, run=run.__name__):
+                    with self.assertRaisesRegex(MarkdownLinkError, 'must be written in lowercase'):
+                        run(body)
         for attrs in ('{.ordinary .citation}', '{class=citation .ordinary}'):
             body = f'[Felix](:felix){attrs} is in :garden.'
             with self.subTest(attrs=attrs):

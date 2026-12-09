@@ -6,6 +6,8 @@ from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple, Uni
 from xml.etree.ElementTree import Element
 
 from .labels import LabelCatalog, LabelChoice
+from .rdfa import install_rdfa
+from .python_markdown_fences import install_fence_fallback
 from .namespaces import NamespaceError, NamespaceMap
 from .python_markdown_bare import BareDiagnostic, _install_bare_processors, _raw_html_diagnostic
 
@@ -81,6 +83,7 @@ class MarkdownReferences:
 class _LinkState:
     mentions: Dict[Element, LinkMention] = field(default_factory=dict)
     diagnostics: List[LinkDiagnostic] = field(default_factory=list)
+    rdfa: dict = field(default_factory=dict)
     # Role markers as authored in attribute lists, before later classes apply.
     roles: Dict[Element, List[str]] = field(default_factory=dict)
     # Called with (authored roles, final classes) after each attribute list.
@@ -147,7 +150,7 @@ def render_link_mentions(text: str, namespaces: NamespaceMap, *, source: str,
     return MarkdownLinks(html, tuple(state.mentions.values()), tuple(state.diagnostics))
 
 
-def _install_link_processors(converter, namespaces, source, *, allow_predicates=False):
+def _install_link_processors(converter, namespaces, source, *, allow_predicates=False, allow_rdfa=False):
     '''Attach one conversion's link handlers and return their state.
 
     Attribute lists apply in order, so ``class=`` can replace an earlier
@@ -158,7 +161,9 @@ def _install_link_processors(converter, namespaces, source, *, allow_predicates=
     from markdown.treeprocessors import Treeprocessor
 
     original_destinations = {}
+    install_fence_fallback(converter, source)
     state = _LinkState()
+    state.rdfa = install_rdfa(converter, namespaces, source, allow_rdfa)
 
     class TrackRoles(AttrListTreeprocessor):
         def assign_attrs(self, node, attrs_string, *, strict=False):
@@ -175,6 +180,10 @@ def _install_link_processors(converter, namespaces, source, *, allow_predicates=
     class CaptureDestinations(Treeprocessor):
         def run(self, root):
             decode = self.md.treeprocessors['unescape'].unescape
+            # The private tag lets ordinary bare references be parsed inside the
+            # authored sentence without enabling expansion in every HTML span.
+            for element in state.rdfa:
+                element.tag = 'span'
             for element in root.iter('a'):
                 original_destinations[element] = unescape(decode(element.get('href', '')))
 
@@ -184,7 +193,16 @@ def _install_link_processors(converter, namespaces, source, *, allow_predicates=
                 if element not in original_destinations:
                     raise MarkdownLinkError('link was introduced after destination capture',
                                             source, index)
-                destination = unescape(element.get('href', ''))
+                # attr_list preserves key case, while HTML folds attribute names.
+                for key in element.keys():
+                    name = key.lower()
+                    if name in ('href', 'class') and key != name:
+                        raise MarkdownLinkError(f'link {name} attribute must be written in lowercase',
+                                                source, index)
+                href = element.get('href', '')
+                if href is None:
+                    raise MarkdownLinkError('link href attribute requires a destination', source, index)
+                destination = unescape(href)
                 markers = _classes(element)
                 if any(role not in markers for role in state.roles.get(element, ())):
                     raise MarkdownLinkError('attribute list overwrote link role markers; '

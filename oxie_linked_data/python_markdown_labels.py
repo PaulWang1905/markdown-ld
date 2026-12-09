@@ -41,7 +41,7 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
                          language: Optional[str] = None,
                          extensions: Iterable[str] = (),
                          extension_configs: Optional[Mapping[str, dict]] = None,
-                         allow_predicates: bool = False) -> MarkdownLinkLabels:
+                         allow_predicates: bool = False, allow_rdfa: bool = False) -> MarkdownLinkLabels:
     '''Optionally skip predicate wording when preparing sentence-document labels.
 
     The caller validates document activation. This pass validates link roles and
@@ -67,7 +67,7 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
     # Match render_mentions even without PyMdown's additional escape support.
     converter.ESCAPED_CHARS = [*converter.ESCAPED_CHARS, ':']
     links = _install_link_processors(converter, namespaces, source,
-                                     allow_predicates=allow_predicates)
+                                     allow_predicates=allow_predicates, allow_rdfa=allow_rdfa)
     entities = {}
     labels = []
     raw_html = False

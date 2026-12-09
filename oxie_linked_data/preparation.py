@@ -9,6 +9,7 @@ from .labels import LabelCatalog
 from .metadata import DocumentMetadata, PrefixOverride, load_document_metadata
 from .python_markdown import LinkDiagnostic
 from .python_markdown_labels import LabelDiagnostic, _collect_link_labels
+from .structured import StructuredBody, read_structured_body
 from .workspace import Workspace
 
 
@@ -22,6 +23,7 @@ class CatalogDocument:
     document: DocumentInput
     metadata: Optional[DocumentMetadata]
     diagnostics: Tuple[CatalogDiagnostic, ...] = ()
+    structured: Optional[StructuredBody] = None
 
 
 @dataclass(frozen=True)
@@ -75,15 +77,19 @@ def prepare_catalog(documents: Iterable[DocumentInput], *,
         for document in snapshots)
     results = []
     candidates = []
+    rdf_labels = []
     for document, context in zip(snapshots, contexts):
         diagnostics = ()
+        structured = None
         if context is not None:
+            structured = read_structured_body(document, context, extensions=body_profile, extension_configs=configs)
+            rdf_labels.extend(structured.labels)
             learned = _collect_link_labels(
-                document.body, context.namespaces, source=document.source, language=context.language,
+                structured.prose, context.namespaces, source=document.source, language=context.language,
                 extensions=body_profile, extension_configs=deepcopy(configs),
-                allow_predicates=context.sentence_mode is not None)
+                allow_predicates=context.sentence_mode is not None, allow_rdfa=True)
             candidates.extend(learned.labels)
             diagnostics = (*context.diagnostics, *learned.diagnostics)
-        results.append(CatalogDocument(document, context, diagnostics))
-    catalog = collect_labels(contexts, workspace=workspace, occurrence_labels=candidates)
+        results.append(CatalogDocument(document, context, diagnostics, structured))
+    catalog = collect_labels(contexts, workspace=workspace, occurrence_labels=candidates, rdf_labels=rdf_labels)
     return PreparedCatalog(tuple(results), catalog)

@@ -1,18 +1,26 @@
-'''Conservative source ranges for the first portable Markdown output profile.'''
+'''Verified authored source ranges for the portable Markdown output profiles.'''
 import re
 from dataclasses import dataclass
 from html import escape, unescape
 from html.parser import HTMLParser
+from typing import Optional
 
 from .bare import _OPEN, _START, _iter_bare_candidates
 from .python_markdown import _semantic
+from .python_markdown_bare import _attribute_ranges
+from .rdfa import parse_roles
 
 
 OUTPUT_PROFILE = 'portable-markdown-v1'
 OUTPUT_EXTENSIONS = ('fenced_code', 'tables', 'attr_list')
+EXPANDED_PROFILE = 'portable-markdown-v2'
+EXPANDED_EXTENSIONS = (*OUTPUT_EXTENSIONS, 'footnotes', 'pymdownx.tilde', 'pymdownx.arithmatex')
 _ROLES = frozenset(('entity', 'predicate', 'ordinary'))
 _URL = re.compile(r'(?:https?://|mailto:|tel:|urn:)\S+', re.IGNORECASE)
 _ATTRIBUTE = re.compile(r'''[.#][\w-]+|[\w-]+(?:=(?:"[^"\n]*"|'[^'\n]*'|[^\s{}]+))?''')
+_DEFINITION_START = re.compile(r' {0,3}\[[^\[\]\r\n]+\]:')
+_INDENTED_TITLE = re.compile(r'''[ \t]+(?:"[^\r\n]*"|'[^\r\n]*'|\([^\r\n]*\))[ \t]*(?:[\r\n]|$)''')
+_LINE = re.compile(r'[^\r\n]*(?:\r\n|[\r\n])|[^\r\n]+$')
 # YAML 1.1 line breaks as recognized by PyYAML; CRLF counts as one break.
 _YAML_BREAKS = '\r\n\x85  '
 _YAML_BREAK = re.compile('\r\n|[\r\n\x85  ]')
@@ -27,6 +35,18 @@ class MarkdownOutputError(ValueError):
         super().__init__(f'{source}: {message}')
 
 
+def output_extensions(profile):
+    if profile == OUTPUT_PROFILE:
+        return OUTPUT_EXTENSIONS
+    if profile == EXPANDED_PROFILE:
+        try:
+            import pymdownx
+        except ImportError as error:
+            raise ValueError(f'{profile} requires the oxield[markdown] extra') from error
+        return EXPANDED_EXTENSIONS
+    raise ValueError(f'unknown Markdown output profile {profile!r}')
+
+
 @dataclass(frozen=True)
 class MarkdownEdit:
     '''One replacement in the original body, using half-open character offsets.'''
@@ -34,6 +54,14 @@ class MarkdownEdit:
     start: int
     end: int
     replacement: str
+
+
+@dataclass(frozen=True)
+class _LinkDefinition:
+    destination: str
+    start: int
+    end: int
+    title: str
 
 
 @dataclass(frozen=True)
@@ -45,6 +73,8 @@ class _SourceReference:
     target_start: int
     target_end: int
     role: str = 'entity'
+    definition: Optional[_LinkDefinition] = None
+    shortcut: bool = False
 
 
 def _plain_markdown(text):
@@ -61,14 +91,158 @@ def _apply_edits(text, edits, source):
     parts = []
     previous = 0
     for edit in sorted(edits, key=lambda item: (item.start, item.end)):
-        if not 0 <= previous <= edit.start < edit.end <= len(text):
+        if not 0 <= previous <= edit.start <= edit.end <= len(text):
             raise MarkdownOutputError('overlapping or invalid Markdown source edits', source)
         parts.extend((text[previous:edit.start], edit.replacement))
         previous = edit.end
     return ''.join((*parts, text[previous:]))
 
 
-def _scan_source(text, namespaces, source):
+def _nested_item_starts(text):
+    '''Locate explicit nested item markers without treating indented code as prose.'''
+    marker = re.compile(r'^[ \t]+(?:[-+*]|[0-9]+\.)[ \t]+', re.M)
+    if not marker.search(text):
+        return set()
+    from markdown_it import MarkdownIt
+
+    starts = [0, *(m.end() for m in re.finditer(r'\r\n|[\r\n]', text))]
+    tokens = MarkdownIt('commonmark').disable('inline').parse(text)
+    nested = set()
+    depth = 0
+    for index, token in enumerate(tokens):
+        if token.type == 'list_item_close':
+            depth -= 1
+        elif token.type == 'list_item_open':
+            depth += 1
+            first = token.map[0]
+            offset = starts[first]
+            match = marker.match(text, offset)
+            # Python-Markdown's portable profile indents one level by four
+            # columns. A real inline paragraph must begin on that very line.
+            if (depth > 1 and match and tokens[index + 1].type == 'paragraph_open'
+                    and tokens[index + 1].map[0] == first):
+                prefix = re.match(r'[ \t]+', match.group()).group()
+                if len(prefix.expandtabs(4)) == 4 * (depth - 1):
+                    nested.add(offset)
+    return nested
+
+
+def _source_runs(text, source):
+    '''Yield inline source ranges between blank lines, code blocks and rules.'''
+    cursor = 0
+    run_start = 0
+    nested = _nested_item_starts(text)
+    fence = None
+    for line in _LINE.findall(text):
+        end = cursor + len(line)
+        if fence is not None:
+            if re.fullmatch(re.escape(fence[0]) + '{' + str(fence[1]) + r',}[ \t]*(?:\r?\n)?', line):
+                fence = None
+            cursor = end
+            run_start = end
+            continue
+        opening = re.match(r'^(`{3,}|~{3,})[^\r\n]*', line)
+        indented_code = line.startswith(('    ', '\t')) and cursor not in nested
+        protected = bool(opening or indented_code or re.fullmatch(
+            r' {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})(?:\r?\n)?', line))
+        if protected or not line.strip():
+            if run_start < cursor:
+                yield run_start, cursor
+            run_start = end
+        if opening:
+            marker = opening.group(1)
+            fence = (marker[0], len(marker))
+        cursor = end
+    if fence is not None:
+        raise MarkdownOutputError('unclosed code fence (' + OUTPUT_PROFILE + ')', source)
+    if run_start < len(text):
+        yield run_start, len(text)
+
+
+def _definition_blocks(text, source):
+    '''Collect single-line definitions before scanning uses, including forward uses.'''
+    from markdown.blockprocessors import ReferenceProcessor
+
+    definitions = {}
+    prose = []
+    for start, end in _source_runs(text, source):
+        if not _DEFINITION_START.match(text, start, end):
+            prose.append((start, end))
+            continue
+        for line in _LINE.findall(text[start:end]):
+            match = ReferenceProcessor.RE.fullmatch(line.rstrip('\r\n'))
+            if match is None:
+                raise MarkdownOutputError('put single-line link definitions in a separate block', source)
+            # An indented continuation can be a title even though the scanner
+            # normally protects indented lines as code.
+            if match[3] is None and _INDENTED_TITLE.match(text, start + len(line)):
+                raise MarkdownOutputError('put the reference title on the definition line', source)
+            key = match[1].strip().lower()
+            target = match[2]
+            if key in definitions:
+                raise MarkdownOutputError(f'duplicate link definition {key!r}', source)
+            if not re.fullmatch(r'<[^<>\\]+>|[^<>\\]+', target):
+                raise MarkdownOutputError('unsupported reference definition destination', source)
+            definitions[key] = _LinkDefinition(unescape(target.strip('<>')), start + match.start(2),
+                                                start + match.end(2), match[5] or match[6] or '')
+            start += len(line)
+    return definitions, prose
+
+
+def _expanded_blocks(text, source):
+    '''Map v2 code and definitions before scanning the remaining authored paragraphs.'''
+    from markdown.blockprocessors import ReferenceProcessor
+    from markdown_it import MarkdownIt
+
+    lines = _LINE.findall(text)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    tokens = MarkdownIt('commonmark', {'inline_definitions': True}).disable('inline').parse(text)
+    protected = set()
+    definitions = {}
+    for token in tokens:
+        if token.type not in ('fence', 'code_block', 'hr', 'definition'):
+            continue
+        first, stop = token.map
+        if token.type == 'fence':
+            content_lines = token.content.count('\n') + int(bool(token.content) and not token.content.endswith('\n'))
+            if stop - first != content_lines + 2:
+                raise MarkdownOutputError('unclosed code fence (' + EXPANDED_PROFILE + ')', source)
+        if token.type == 'definition':
+            if re.match(r' {0,3}\[\^', lines[first]):
+                continue
+            raw = text[offsets[first]:offsets[stop]].rstrip('\r\n')
+            pattern = ReferenceProcessor.RE.pattern.replace(r'\n', r'(?:\r\n|[\r\n])')
+            match = re.fullmatch(pattern, raw)
+            if not match or not re.fullmatch(r'<[^<>\\]+>|[^<>\\]+', match[2]):
+                raise MarkdownOutputError('unsupported reference definition layout', source)
+            key = match[1].strip().lower()
+            if key in definitions:
+                raise MarkdownOutputError(f'duplicate link definition {key!r}', source)
+            definitions[key] = _LinkDefinition(unescape(match[2].strip('<>')), offsets[first] + match.start(2),
+                                                offsets[first] + match.end(2), match[5] or match[6] or '')
+        protected.update(range(first, stop))
+    prose = []
+    start = None
+    in_notes = False
+    for index, line in enumerate(lines):
+        if index not in protected and line.strip():
+            if re.match(r' {0,3}\[\^[^\]\s]+\]:', line):
+                in_notes = True
+            elif in_notes and not line.startswith(('    ', '\t')):
+                raise MarkdownOutputError('place footnote definitions at the end for portable source ranges', source)
+            if start is None:
+                start = offsets[index]
+        elif start is not None:
+            prose.append((start, offsets[index]))
+            start = None
+    if start is not None:
+        prose.append((start, len(text)))
+    return definitions, prose
+
+
+def _scan_source(text, namespaces, source, profile=OUTPUT_PROFILE):
     '''Recognize bounded source syntax without deriving offsets from rendered text.
 
     The caller must also validate against the original Markdown parser's ordered
@@ -76,21 +250,32 @@ def _scan_source(text, namespaces, source):
     syntax; it is not a general Markdown parser or an assertion analyzer.
     '''
     references = []
+    spans = []
     edits = []
 
     def fail(message):
-        raise MarkdownOutputError(message + ' (' + OUTPUT_PROFILE + ')', source)
+        raise MarkdownOutputError(message + ' (' + profile + ')', source)
 
     if any(ord(char) < 32 and char not in '\n\r\t' for char in text):
         fail('control characters are unsupported in authored Markdown')
 
+    expanded = profile == EXPANDED_PROFILE
+    definitions, prose = _expanded_blocks(text, source) if expanded else _definition_blocks(text, source)
+    if expanded:
+        from pymdownx import arithmatex
+        math = re.compile('|'.join((arithmatex.RE_DOLLAR_BLOCK, arithmatex.RE_BRACKET_BLOCK,
+                                    arithmatex.RE_SMART_DOLLAR_INLINE, arithmatex.RE_BRACKET_INLINE)))
+    literal_definitions = set()
+
     def attributes(position, end):
         if position >= end or text[position] != '{':
             return position, set()
-        closing = text.find('}', position + 1, end)
-        if closing < 0:
+        span = next(_attribute_ranges(text[position:end]), None)
+        if span is None or span[0] != 0:
             fail('unclosed link attribute list')
-        tokens = []
+        closing = position + span[1] - 1
+        kept = []
+        roles = set()
         cursor = position + 1
         while cursor < closing:
             if text[cursor].isspace():
@@ -100,13 +285,30 @@ def _scan_source(text, namespaces, source):
             if match is None or (match.end() < closing and not text[match.end()].isspace()):
                 fail('unsupported link attribute syntax')
             token = match.group()
-            if token.startswith('class='):
-                fail('use dot class markers instead of class= in portable output')
-            tokens.append(token)
+            if token.partition('=')[0].lower() == 'class':
+                if not expanded or not token.startswith('class='):
+                    fail('use dot class markers instead of this class attribute')
+                raw = token[6:]
+                quoted = len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'")
+                quote = raw[0] if quoted else '"'
+                names = (raw[1:-1] if quoted else raw).split()
+                roles.update(_ROLES.intersection(names))
+                remaining = [name for name in names if name not in _ROLES]
+                if len(names) == len(remaining):
+                    kept.append(token)
+                elif remaining:
+                    value = ' '.join(remaining)
+                    if quote in value:
+                        quote = "'" if quote == '"' else '"'
+                    if quote in value:
+                        fail('unsupported class attribute quoting')
+                    kept.append('class=' + quote + value + quote)
+            elif token.startswith('.') and token[1:] in _ROLES:
+                roles.add(token[1:])
+            else:
+                kept.append(token)
             cursor = match.end()
-        roles = {token[1:] for token in tokens if token.startswith('.') and token[1:] in _ROLES}
         if roles:
-            kept = [token for token in tokens if token not in {'.' + role for role in roles}]
             edits.append(MarkdownEdit(position, closing + 1, '{' + ' '.join(kept) + '}' if kept else ''))
         return closing + 1, roles
 
@@ -123,9 +325,54 @@ def _scan_source(text, namespaces, source):
             elif text[cursor] == ']':
                 depth -= 1
             cursor += 1
-        if depth or cursor >= end or text[cursor] != '(':
-            fail('only inline Markdown links and images are supported; reference links need source mapping')
-        cursor += 1
+        if depth:
+            fail('unclosed link wording')
+        annotation = parse_roles(text, cursor, end, namespaces, source)
+        if annotation is not None:
+            if image:
+                fail('RDFa sentences cannot be images')
+            triple, stop, anchor = annotation
+            spans.append((position, stop, triple, anchor))
+            edits.extend((MarkdownEdit(position, opening + 1, f'<span id="{anchor}">' if anchor else ''),
+                          MarkdownEdit(cursor - 1, stop, '</span>' if anchor else '')))
+            inline(opening + 1, cursor - 1)
+            return stop
+        definition = None
+        shortcut = False
+        wording = text[opening + 1:cursor - 1]
+        if text.startswith('[', cursor, end):
+            closing = text.find(']', cursor + 1, end)
+            key = text[cursor + 1:closing] if closing >= 0 else ''
+            key = key or wording
+            if closing < 0 or not key or any(char in key for char in '[\\\r\n'):
+                fail('reference links require a single-line identifier')
+            definition = definitions.get(re.sub(r'\s+', ' ', key.lower()))
+            if definition is None:
+                fail(f'missing single-line link definition for {key!r}')
+            target_start, target_end = cursor, closing + 1
+            destination = definition.destination
+            cursor = target_end
+        elif text.startswith('(', cursor, end):
+            target_start, target_end, destination, cursor = inline_destination(cursor + 1, end)
+        else:
+            definition = definitions.get(re.sub(r'\s+', ' ', wording.lower()))
+            if definition is None:
+                fail(f'missing single-line link definition for {wording!r}')
+            shortcut = True
+            target_start, target_end = cursor - 1, cursor
+            destination = definition.destination
+        cursor, roles = attributes(cursor, end)
+        if image and roles:
+            fail('semantic markers on images are unsupported')
+        if not image and 'ordinary' not in roles and (roles.intersection(('entity', 'predicate'))
+                                                       or _semantic(destination, namespaces)):
+            references.append(_SourceReference('link', destination, position, cursor, target_start, target_end,
+                                                'predicate' if 'predicate' in roles else 'entity', definition, shortcut))
+        elif definition is not None:
+            literal_definitions.add(definition)
+        return cursor
+
+    def inline_destination(cursor, end):
         while cursor < end and text[cursor].isspace():
             cursor += 1
         target_start = cursor
@@ -163,23 +410,30 @@ def _scan_source(text, namespaces, source):
                 cursor += 1
         if cursor >= end or text[cursor] != ')':
             fail('unsupported inline link or title syntax')
-        cursor, roles = attributes(cursor + 1, end)
-        if image:
-            if roles:
-                fail('semantic markers on images are unsupported')
-            return cursor
-        destination = unescape(destination)
-        if 'ordinary' not in roles and (roles.intersection(('entity', 'predicate'))
-                                        or _semantic(destination, namespaces)):
-            references.append(_SourceReference('link', destination, position, cursor,
-                                                target_start, target_end,
-                                                'predicate' if 'predicate' in roles else 'entity'))
-        return cursor
+        return target_start, target_end, unescape(destination), cursor + 1
 
     def inline(start, end):
         cursor = start
         while cursor < end:
             char = text[cursor]
+            if expanded:
+                if char in '$\\':
+                    expr = math.match(text, cursor, end)
+                    if expr:
+                        cursor = expr.end()
+                        continue
+                if text.startswith('[^', cursor):
+                    note = re.match(r'\[\^[^\]\s]+\]', text[cursor:end])
+                    if note:
+                        cursor += note.end()
+                        continue
+                if text.startswith('~~', cursor):
+                    closing = text.find('~~', cursor + 2, end)
+                    if closing < 0:
+                        fail('unclosed strikethrough')
+                    inline(cursor + 2, closing)
+                    cursor = closing + 2
+                    continue
             if char == '\\':
                 if cursor + 1 < end and text[cursor + 1] == ':':
                     edits.append(MarkdownEdit(cursor, cursor + 2, '&#58;'))
@@ -226,7 +480,9 @@ def _scan_source(text, namespaces, source):
                     continue
                 width = 2 if text.startswith(char * 2, cursor) else 1
                 if text.startswith(char * 3, cursor):
-                    fail('combined triple emphasis needs source mapping')
+                    if not expanded:
+                        fail('combined triple emphasis needs source mapping')
+                    width = 3
                 marker = char * width
                 closing = text.find(marker, cursor + width, end)
                 if closing >= 0 and not text[cursor + width:cursor + width + 1].isspace():
@@ -235,49 +491,35 @@ def _scan_source(text, namespaces, source):
                     continue
             cursor += 1
 
-    # Keep complete source slices, including line endings. Fences and indented
-    # code never enter the inline scanner. Unsupported container interpretation
-    # is caught by the caller's parser/reference and rendering checks.
-    cursor = 0
-    run_start = 0
-    fence = None
-    for line in text.splitlines(keepends=True):
-        end = cursor + len(line)
-        if fence is not None:
-            if re.fullmatch(re.escape(fence[0]) + '{' + str(fence[1]) + r',}[ \t]*(?:\r?\n)?', line):
-                fence = None
-            cursor = end
-            run_start = end
-            continue
-        opening = re.match(r'^(`{3,}|~{3,})[^\r\n]*', line)
-        protected = bool(opening or line.startswith(('    ', '\t')) or re.fullmatch(
-            r' {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})(?:\r?\n)?', line))
-        if protected or not line.strip():
-            inline(run_start, cursor)
-            run_start = end
-        if opening:
-            marker = opening.group(1)
-            fence = (marker[0], len(marker))
-        cursor = end
-    if fence is not None:
-        fail('unclosed code fence')
-    inline(run_start, len(text))
-    return tuple(references), tuple(edits)
+    for start, end in prose:
+        inline(start, end)
+    return references, edits, literal_definitions, spans
 
 
-def _html_shape(html, semantic=False):
+def _html_shape(html, semantic=False, marker_ids=None):
     '''Compare rendered structures; this does not analyze generated text for facts.'''
     class Shape(HTMLParser):
         def __init__(self):
             super().__init__(convert_charrefs=True)
             self.items = []
+            self.span_wrappers = []
 
         def handle_starttag(self, tag, attrs):
-            if semantic and tag == 'span':
-                return
             attributes = dict(attrs)
+            if tag == 'span':
+                wrapper = set(attributes) <= ({'id', 'about', 'property', 'resource'} if semantic else {'id'})
+                self.span_wrappers.append(wrapper)
+                if wrapper:
+                    if 'id' in attributes:
+                        value = attributes['id']
+                        if marker_ids is not None and value in marker_ids:
+                            marker_ids[value] += 1
+                        else:
+                            self.items.append(('anchor', value))
+                    return
             if semantic and 'class' in attributes:
-                classes = [name for name in attributes['class'].split() if name not in _ROLES]
+                # HTMLParser reports a valueless attribute as None.
+                classes = [name for name in (attributes['class'] or '').split() if name not in _ROLES]
                 if classes:
                     attributes['class'] = ' '.join(classes)
                 else:
@@ -285,8 +527,9 @@ def _html_shape(html, semantic=False):
             self.items.append(('start', tag, tuple(sorted(attributes.items()))))
 
         def handle_endtag(self, tag):
-            if not (semantic and tag == 'span'):
-                self.items.append(('end', tag))
+            if tag == 'span' and self.span_wrappers.pop():
+                return
+            self.items.append(('end', tag))
 
         def handle_data(self, data):
             if self.items and self.items[-1][0] == 'text':
@@ -300,27 +543,56 @@ def _html_shape(html, semantic=False):
     return tuple(result.items)
 
 
-def _rewrite_body(document, rendered):
+def _verify_markers(body, marked, anchors, profile, source):
+    import markdown
+
+    extensions = output_extensions(profile)
+    counts = dict.fromkeys(anchors, 0)
+    before = _html_shape(markdown.markdown(body, extensions=extensions))
+    after = _html_shape(markdown.markdown(marked, extensions=extensions), marker_ids=counts)
+    if before != after or any(count != 1 for count in counts.values()):
+        raise MarkdownOutputError('occurrence anchors change the prepared Markdown rendering', source)
+
+
+def _rewrite_body(document, rendered, structured=None, profile=OUTPUT_PROFILE):
     '''Validate source ranges against original parsed references before rewriting.'''
     source = document.source
-    references, edits = _scan_source(document.body, rendered.analysis.metadata.namespaces, source)
-    if [(item.kind, item.spelling) for item in references] != [
-            (item.kind, item.spelling) for item in rendered.mentions]:
+    references, edits, literal_definitions, spans = _scan_source(
+        structured.source_mask if structured and structured.source_mask is not None else document.body,
+        rendered.analysis.metadata.namespaces, source, profile)
+    if structured:
+        edits.extend(structured.edits)
+    parsed = [(item.kind, item.spelling, role) for item, role in zip(rendered.mentions, rendered.mention_roles)]
+    authored = [(item.kind, item.spelling, item.role) for item in references]
+    if len(parsed) != len(rendered.mentions) or parsed != authored:
         raise MarkdownOutputError('source references disagree with the Markdown parser; unsupported source layout', source)
-    edits = list(edits)
+    if tuple(triple for _, _, triple, _ in spans) != rendered.analysis.projection.rdfa:
+        raise MarkdownOutputError('RDFa source ranges disagree with the Markdown parser', source)
+    edited_definitions = set()
     for reference, mention in zip(references, rendered.mentions):
         replacement = (_plain_markdown(mention.label.text) if reference.kind == 'bare'
                        else '<' + escape(mention.iri, quote=False) + '>')
+        definition = reference.definition
+        if definition is not None:
+            if definition.destination == mention.iri or definition in edited_definitions:
+                continue
+            if definition not in literal_definitions:
+                edits.append(MarkdownEdit(definition.start, definition.end, replacement))
+                edited_definitions.add(definition)
+                continue
+            # A literal link or image still needs the authored definition.
+            title = ' "' + definition.title.replace('"', '&quot;') + '"' if definition.title else ''
+            replacement = ('](' if reference.shortcut else '(') + replacement + title + ')'
         edits.append(MarkdownEdit(reference.target_start, reference.target_end, replacement))
     edits = tuple(sorted(edits, key=lambda item: (item.start, item.end)))
     body = _apply_edits(document.body, edits, source)
 
     import markdown
 
-    output_html = markdown.Markdown(extensions=OUTPUT_EXTENSIONS).convert(body)
+    output_html = markdown.Markdown(extensions=output_extensions(profile)).convert(body)
     if _html_shape(output_html) != _html_shape(rendered.html, semantic=True):
         raise MarkdownOutputError('prepared Markdown changes rendering; unsupported source layout or label', source)
-    return body, references, edits
+    return body, references, edits, spans
 
 
 def _line_end(text, index):
@@ -365,6 +637,13 @@ def _rewrite_metadata(text, source):
               if start <= token.start_mark.index < token.end_mark.index <= value.end_mark.index)
     if text[end - 1] not in _YAML_BREAKS:
         end = _line_end(text, end)
+    if value.id == 'mapping' and not value.flow_style:
+        # A directly following indented comment stays inside the removed field.
+        # Column-zero comments and document-end comments belong to the host.
+        trailing = re.match(r'(?:(?:[ \t]*(?:\r\n|[\r\n\x85\u2028\u2029]))*'
+                            r'[ \t]+#[^\r\n\x85\u2028\u2029]*(?:\r\n|[\r\n\x85\u2028\u2029]|$))+', text[end:])
+        if trailing:
+            end += trailing.end()
     edits = [MarkdownEdit(start, end, '')]
     kept = tuple((_yaml_shape(name), _yaml_shape(item)) for name, item in root.value if name is not key)
     if not kept and not any(isinstance(token, DocumentStartToken) for token in tokens):
@@ -376,10 +655,21 @@ def _rewrite_metadata(text, source):
                     stop = token.end_mark.index
                 edits.append(MarkdownEdit(token.start_mark.index, stop, ''))
     header = _apply_edits(text, edits, source)
-    try:
-        remaining = _root_fields(yaml.compose(header, Loader=yaml.SafeLoader))
-    except yaml.YAMLError:
-        remaining = None
-    if remaining != kept:
-        raise MarkdownOutputError('removing LinkedData would change other metadata; unsupported header layout', source)
-    return header
+    def preserves_fields(candidate):
+        try:
+            return _root_fields(yaml.compose(candidate, Loader=yaml.SafeLoader)) == kept
+        except yaml.YAMLError:
+            return False
+
+    if preserves_fields(header):
+        return header
+    # Removing a field between a keep-chomped scalar and a blank separator
+    # can append that separator to the preceding scalar. Consume the separator
+    # only when the composed YAML proves that its original value is restored.
+    separator = re.match(r'(?:[ \t]*(?:\r\n|[\r\n\x85\u2028\u2029]))+', text[end:])
+    if separator:
+        edits[0] = MarkdownEdit(start, end + separator.end(), '')
+        header = _apply_edits(text, edits, source)
+        if preserves_fields(header):
+            return header
+    raise MarkdownOutputError('removing LinkedData would change other metadata; unsupported header layout', source)

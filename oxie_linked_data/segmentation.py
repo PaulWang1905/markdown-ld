@@ -9,17 +9,26 @@ from .sentences import SentencePart, SentenceReference, UnsupportedInline, _enti
 
 SEGMENTATION_PROFILE = 'controlled-periods-v2'
 # A period after one of these words, or after a single letter, may mark an
-# abbreviation or an initial rather than a sentence end. Matching is
-# case-sensitive: "No." can abbreviate "number", while "no." ends a sentence.
+# abbreviation or an initial rather than a sentence end. A false boundary can
+# split a negation from its claim ("Not even Pvt. :felix is in :garden."), so a
+# word containing a capital matches any entry ignoring case ("Cf.", "MR.").
+# An all-lowercase word must match a lowercase entry: "No." can abbreviate
+# "number" and "Sat." "Saturday", while "no." and "sat." end a sentence.
 _ABBREVIATIONS = frozenset((
-    'Mr', 'Mrs', 'Ms', 'Mx', 'Dr', 'Prof', 'St', 'Sr', 'Jr', 'Fr', 'Rev', 'Hon',
-    'Gen', 'Col', 'Maj', 'Capt', 'Lt', 'Sgt', 'Adm', 'Gov', 'Sen', 'Rep', 'Pres',
+    'Mr', 'Mrs', 'Ms', 'Mx', 'Dr', 'Drs', 'Prof', 'Profs', 'St', 'Sr', 'Jr', 'Fr',
+    'Rev', 'Hon', 'Rt', 'Msgr', 'Esq', 'Messrs', 'Mme', 'Mmes', 'Mlle',
+    'Gen', 'Col', 'Maj', 'Capt', 'Lt', 'Lieut', 'Sgt', 'Cpl', 'Pvt', 'Pte', 'Brig',
+    'Cmdr', 'Cdr', 'Adm', 'Supt', 'Insp', 'Det', 'Gov', 'Sen', 'Rep', 'Pres', 'Wm',
     'Mt', 'Ft', 'Ave', 'Rd', 'Inc', 'Ltd', 'Co', 'Corp', 'Bros', 'Dept', 'Univ',
     'No', 'Nos', 'Vol', 'Fig', 'Ch', 'Ed', 'Eds', 'Op',
     'Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec',
     'Mon', 'Tue', 'Tues', 'Wed', 'Thu', 'Thurs', 'Fri', 'Sat', 'Sun',
     'approx', 'ca', 'cf', 'etc', 'vs', 'al', 'viz', 'esp', 'incl', 'ibid', 'pp', 'vol', 'fig',
+    # Lowercase titles and company forms that are not ordinary English words.
+    'mr', 'mrs', 'ms', 'mx', 'dr', 'drs', 'prof', 'st', 'sr', 'jr', 'lt', 'sgt', 'capt',
+    'cpl', 'pvt', 'esq', 'messrs', 'mme', 'mlle', 'inc', 'ltd', 'corp', 'dept', 'univ',
 ))
+_FOLDED_ABBREVIATIONS = frozenset(word.casefold() for word in _ABBREVIATIONS)
 _APOSTROPHES = "'’"
 # Clause punctuation stays inside one candidate; none of it ends a sentence.
 _TEXT_PUNCTUATION = '_-:,;' + _APOSTROPHES
@@ -27,6 +36,17 @@ _TEXT_PUNCTUATION = '_-:,;' + _APOSTROPHES
 
 def _word_char(char):
     return unicodedata.category(char)[0] in 'LMN'
+
+
+def _abbreviation(word):
+    '''Return whether a period after ``word`` may mark an abbreviation or initial.'''
+    # Combining marks do not count, so a decomposed "É" is still one letter.
+    base = ''.join(char for char in word if unicodedata.category(char)[0] != 'M')
+    if len(base) == 1 and base.isalpha():
+        return True
+    if word.islower():
+        return word in _ABBREVIATIONS
+    return word.casefold() in _FOLDED_ABBREVIATIONS
 
 
 def _locate(entries, offset):
@@ -73,8 +93,10 @@ def segment_sentences(parts: Iterable[SentencePart], *, language: str
 
     The v2 profile ends a sentence at an ASCII period, followed by whitespace or
     EOF, that immediately follows an entity reference or a word. A word period
-    is refused after a single letter or a listed abbreviation, so initials and
-    titles never expose the rest of a sentence as a separate claim. Plain text
+    is refused after a single letter or a listed abbreviation, matched without
+    regard to case unless the word is all lowercase, so listed titles never
+    expose the rest of a sentence as a separate claim. The list cannot be
+    exhaustive, and a neighbouring sentence is never read as a qualifier. Plain text
     may contain commas, semicolons, colons, dashes and apostrophes joining two
     word characters; these never end a sentence. Questions, exclamations,
     ellipses, quotes and brackets, protected nodes, unsafe reference labels and
@@ -141,7 +163,7 @@ def segment_sentences(parts: Iterable[SentencePart], *, language: str
                     if not word or not _word_char(word[-1]):
                         raise SegmentationError('period must immediately follow an entity reference or a word',
                                                 position)
-                    if word in _ABBREVIATIONS or (len(word) == 1 and word.isalpha()):
+                    if _abbreviation(word):
                         raise SegmentationError(f'period after {word!r} may mark an abbreviation or initial',
                                                 position)
                 word = ''

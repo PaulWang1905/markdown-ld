@@ -1,0 +1,19 @@
+version: 1
+language: en
+
+prefixes:
+  "": "https://example.org/animals#"
+  ont: "https://example.org/vocab#"
+
+terms:
+  ":felix":
+    labels: {en: Felix}
+  ":garden":
+    labels: {en: "the garden"}
+  ":shed":
+    labels: {en: "the shed"}
+
+sentence_triples:
+  relations:
+    ont:locatedIn:
+      phrases: [is in, is located in]

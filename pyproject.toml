@@ -18,14 +18,17 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Text Processing :: Markup",
 ]
-dependencies = ["Markdown>=3.6", "PyYAML>=6.0"]
+dependencies = ["Markdown>=3.6", "PyYAML>=6.0", "markdown-it-py>=3,<5"]
 
 [project.optional-dependencies]
-test = ["pymdown-extensions>=10.0", "Pygments>=2.17", "rdflib>=7.1,<8"]
+markdown = ["pymdown-extensions>=10.0"]
+rdf = ["pyoxigraph>=0.4.11,<0.5", "rdflib>=7.1,<8"]
+shacl = ["pyoxigraph>=0.4.11,<0.5", "rdflib>=7.1,<8", "pyshacl>=0.30.1,<0.31"]
+test = ["pymdown-extensions>=10.0", "Pygments>=2.17", "pyoxigraph>=0.4.11,<0.5", "rdflib>=7.1,<8", "pyshacl>=0.30.1,<0.31"]
 
 [dependency-groups]
 # Match the test extra so plain `uv sync` prepares a development environment.
-dev = ["pymdown-extensions>=10.0", "Pygments>=2.17", "rdflib>=7.1,<8"]
+dev = ["pymdown-extensions>=10.0", "Pygments>=2.17", "pyoxigraph>=0.4.11,<0.5", "rdflib>=7.1,<8", "pyshacl>=0.30.1,<0.31"]
 
 [tool.setuptools]
 packages = ["oxie_linked_data"]
