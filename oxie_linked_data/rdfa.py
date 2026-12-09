@@ -9,7 +9,10 @@ from .statements import StatementError, resolve_iri_triple
 
 
 _ROLES = ('about', 'property', 'resource')
-_RESERVED = re.compile(r'(?:^|\s)(?:about|property|resource|typeof|datatype|content|rel|rev|inlist|vocab|prefix)(?=[\s=}]|$)', re.I)
+# Assigning a role in any case commits the braces to strict RDFa parsing, so a
+# misspelled or extra attribute fails. Other text such as "{rel=nofollow}" or
+# a template's "{ about }" remains ordinary prose.
+_ROLE_FIELD = re.compile(r'(?:^|\s)(?:about|property|resource)\s*=', re.I)
 _FIELD = re.compile(r"""\s*([A-Za-z]+)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s{}'"]+))""")
 _ANCHOR = re.compile(r'[A-Za-z][A-Za-z0-9_.:-]*')
 # These frames establish a bounded sentence shape only. The declared RDFa
@@ -50,7 +53,7 @@ def parse_roles(text, offset, end, namespaces, source):
     line_end = text.find('\n', offset, end)
     limit = min(n for n in (end, stop if stop >= 0 else end, line_end if line_end >= 0 else end))
     fields = text[offset + 1:limit]
-    if not _RESERVED.search(fields):
+    if not _ROLE_FIELD.search(fields):
         return None
     if stop != limit:
         raise RdfaError(f'{source}: unclosed RDFa sentence attributes')

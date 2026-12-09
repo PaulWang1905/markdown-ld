@@ -272,6 +272,21 @@ class TestSegmentationRefusal(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(match(segment([text, *phrase()])[1].parts).assertion.triple, TRIPLE)
 
+    def test_capitals_fold_onto_titles_but_not_onto_codes_or_names(self):
+        # A shouted title still qualifies; a capitalised abbreviation at a sentence start still does.
+        for text in ('Not even SGT. ', 'Not even MRS. ', 'Ca. ', 'Etc. '):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(SegmentationError, 'abbreviation or initial'):
+                    segment([text, *phrase()])
+        # Region codes, capitalised ordinary words and the name Al end sentences as at d3e3d96.
+        for text in ('We moved to CA. ', 'She lives in CO. ', 'The answer was NO. ', 'Kong VS. ',
+                     'See PP. ', 'Felix met Al. '):
+            with self.subTest(text=text):
+                self.assertEqual(match(segment([text, *phrase()])[1].parts).assertion.triple, TRIPLE)
+        # "al" still abbreviates after "et".
+        with self.assertRaisesRegex(SegmentationError, 'abbreviation or initial'):
+            segment(['Smith et al. ', *phrase()])
+
     def test_apostrophes_must_join_word_characters(self):
         self.assertEqual(len(segment(["Chris's crew hasn't left. ", *phrase()])), 2)
         for text in ("'Quoted' words. ", "The riders' horses. ", "Rock 'n' roll. ", '’Tis late. '):

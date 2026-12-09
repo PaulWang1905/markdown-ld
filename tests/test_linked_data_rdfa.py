@@ -118,6 +118,21 @@ class TestRdfaSentences(unittest.TestCase):
         with self.assertRaisesRegex(RdfaError, 'statement compilation'):
             compile_references([DocumentInput('ref.md', SPAN, ACTIVE)], workspace=self.workspace)
 
+    def test_bracketed_text_without_an_assigned_role_stays_ordinary_prose(self):
+        # Rendered as literal text at d3e3d96; only about=, property= or resource= commits to RDFa.
+        for text in ('[x]{rel=nofollow}', '[name]{ about }', '[a]{typeof=Person}', '[b]{content="c"}'):
+            body = 'See ' + text + ' and :felix.'
+            with self.subTest(text=text):
+                html = render_statements(DocumentInput('a.md', body, ACTIVE), workspace=self.workspace).html
+                self.assertIn(text, html)
+                compiled, = compile_references([DocumentInput('a.md', body, ACTIVE)],
+                                               workspace=self.workspace).documents
+                self.assertIn(text, compiled.html)
+        # An assigned role still commits the braces, so an unsupported extra attribute fails.
+        for extra in ('rel=nofollow', 'typeof=":Cat"'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(RdfaError, 'unexpected'):
+                self.compile(SPAN[:-1] + ' ' + extra + '}')
+
     def test_tilde_fenced_teaching_examples_with_blank_lines_never_assert(self):
         examples = ('~~~~md\n\n'+SPAN+'\n\n'+AUTO+'\n\n~~~~',
                     '> ~~~md\n>\n> '+SPAN+'\n>\n> ~~~',

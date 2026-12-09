@@ -8,6 +8,7 @@ from typing import Optional
 from .bare import _OPEN, _START, _iter_bare_candidates
 from .python_markdown import _semantic
 from .python_markdown_bare import _attribute_ranges
+from .python_markdown_fences import install_fence_fallback
 from .rdfa import parse_roles
 
 
@@ -543,13 +544,19 @@ def _html_shape(html, semantic=False, marker_ids=None):
     return tuple(result.items)
 
 
-def _verify_markers(body, marked, anchors, profile, source):
+def _render_output(body, profile, source):
+    '''Render prepared Markdown as analysis read it, including list and quote fences.'''
     import markdown
 
-    extensions = output_extensions(profile)
+    converter = markdown.Markdown(extensions=output_extensions(profile))
+    install_fence_fallback(converter, source)
+    return converter.convert(body)
+
+
+def _verify_markers(body, marked, anchors, profile, source):
     counts = dict.fromkeys(anchors, 0)
-    before = _html_shape(markdown.markdown(body, extensions=extensions))
-    after = _html_shape(markdown.markdown(marked, extensions=extensions), marker_ids=counts)
+    before = _html_shape(_render_output(body, profile, source))
+    after = _html_shape(_render_output(marked, profile, source), marker_ids=counts)
     if before != after or any(count != 1 for count in counts.values()):
         raise MarkdownOutputError('occurrence anchors change the prepared Markdown rendering', source)
 
@@ -586,11 +593,7 @@ def _rewrite_body(document, rendered, structured=None, profile=OUTPUT_PROFILE):
         edits.append(MarkdownEdit(reference.target_start, reference.target_end, replacement))
     edits = tuple(sorted(edits, key=lambda item: (item.start, item.end)))
     body = _apply_edits(document.body, edits, source)
-
-    import markdown
-
-    output_html = markdown.Markdown(extensions=output_extensions(profile)).convert(body)
-    if _html_shape(output_html) != _html_shape(rendered.html, semantic=True):
+    if _html_shape(_render_output(body, profile, source)) != _html_shape(rendered.html, semantic=True):
         raise MarkdownOutputError('prepared Markdown changes rendering; unsupported source layout or label', source)
     return body, references, edits, spans
 

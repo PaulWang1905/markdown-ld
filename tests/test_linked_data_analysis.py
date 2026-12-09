@@ -270,6 +270,14 @@ class TestAnalysisDiagnostics(unittest.TestCase):
                 with self.assertRaises(StatementAnalysisError):
                     analyze(prefix + MARKED, metadata=HEADER.replace('registered_phrases', 'marked'))
 
+    def test_region_codes_and_names_before_a_claim_still_end_a_sentence(self):
+        # Accepted at d3e3d96; any-case abbreviation matching must not refuse these.
+        for prefix in ('We moved to CA. ', 'She lives in CO. ', 'Felix met Al. '):
+            with self.subTest(prefix=prefix):
+                self.assertEqual([item.triple for item in analyze(prefix + BARE).assertions], [TRIPLE])
+                marked = analyze(prefix + MARKED, metadata=HEADER.replace('registered_phrases', 'marked'))
+                self.assertEqual([item.triple for item in marked.assertions], [TRIPLE])
+
     def test_boundary_refusal_does_not_prevent_other_containers_from_being_analyzed(self):
         result = analyze('Dr. ' + BARE + '\n\n' + BARE)
         self.assertEqual([item.triple for item in result.assertions], [TRIPLE])

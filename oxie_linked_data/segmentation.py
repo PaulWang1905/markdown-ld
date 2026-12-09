@@ -11,14 +11,19 @@ SEGMENTATION_PROFILE = 'controlled-periods-v2'
 # A period after one of these words, or after a single letter, may mark an
 # abbreviation or an initial rather than a sentence end. A false boundary can
 # split a negation from its claim ("Not even Pvt. :felix is in :garden."), so a
-# word containing a capital matches any entry ignoring case ("Cf.", "MR.").
-# An all-lowercase word must match a lowercase entry: "No." can abbreviate
-# "number" and "Sat." "Saturday", while "no." and "sat." end a sentence.
-_ABBREVIATIONS = frozenset((
+# capitalised word matches any entry ignoring case ("Cf.", "Ibid."), and a
+# personal title or rank matches in capitals too ("MR.", "PVT."). Other
+# all-capital words are codes or ordinary words ("CA.", "CO.", "NO."), and "Al."
+# is a name: "al" only abbreviates in "et al.". An all-lowercase word must match
+# a lowercase entry: "No." can abbreviate "number" and "Sat." "Saturday", while
+# "no." and "sat." end a sentence.
+_TITLES = frozenset((
     'Mr', 'Mrs', 'Ms', 'Mx', 'Dr', 'Drs', 'Prof', 'Profs', 'St', 'Sr', 'Jr', 'Fr',
     'Rev', 'Hon', 'Rt', 'Msgr', 'Esq', 'Messrs', 'Mme', 'Mmes', 'Mlle',
     'Gen', 'Col', 'Maj', 'Capt', 'Lt', 'Lieut', 'Sgt', 'Cpl', 'Pvt', 'Pte', 'Brig',
     'Cmdr', 'Cdr', 'Adm', 'Supt', 'Insp', 'Det', 'Gov', 'Sen', 'Rep', 'Pres', 'Wm',
+))
+_ABBREVIATIONS = _TITLES | frozenset((
     'Mt', 'Ft', 'Ave', 'Rd', 'Inc', 'Ltd', 'Co', 'Corp', 'Bros', 'Dept', 'Univ',
     'No', 'Nos', 'Vol', 'Fig', 'Ch', 'Ed', 'Eds', 'Op',
     'Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec',
@@ -28,7 +33,9 @@ _ABBREVIATIONS = frozenset((
     'mr', 'mrs', 'ms', 'mx', 'dr', 'drs', 'prof', 'st', 'sr', 'jr', 'lt', 'sgt', 'capt',
     'cpl', 'pvt', 'esq', 'messrs', 'mme', 'mlle', 'inc', 'ltd', 'corp', 'dept', 'univ',
 ))
-_FOLDED_ABBREVIATIONS = frozenset(word.casefold() for word in _ABBREVIATIONS)
+_LOWERCASE_ONLY = frozenset(('al',))
+_FOLDED_ABBREVIATIONS = frozenset(word.casefold() for word in _ABBREVIATIONS) - _LOWERCASE_ONLY
+_FOLDED_TITLES = frozenset(word.casefold() for word in _TITLES)
 _APOSTROPHES = "'’"
 # Clause punctuation stays inside one candidate; none of it ends a sentence.
 _TEXT_PUNCTUATION = '_-:,;' + _APOSTROPHES
@@ -46,6 +53,8 @@ def _abbreviation(word):
         return True
     if word.islower():
         return word in _ABBREVIATIONS
+    if word.isupper():
+        return word.casefold() in _FOLDED_TITLES
     return word.casefold() in _FOLDED_ABBREVIATIONS
 
 
@@ -93,9 +102,10 @@ def segment_sentences(parts: Iterable[SentencePart], *, language: str
 
     The v2 profile ends a sentence at an ASCII period, followed by whitespace or
     EOF, that immediately follows an entity reference or a word. A word period
-    is refused after a single letter or a listed abbreviation, matched without
-    regard to case unless the word is all lowercase, so listed titles never
-    expose the rest of a sentence as a separate claim. The list cannot be
+    is refused after a single letter or a listed abbreviation, so listed titles
+    never expose the rest of a sentence as a separate claim. A capitalised word
+    matches the list without regard to case, an all-capital word only a personal
+    title or rank, and an all-lowercase word only a lowercase entry. The list cannot be
     exhaustive, and a neighbouring sentence is never read as a qualifier. Plain text
     may contain commas, semicolons, colons, dashes and apostrophes joining two
     word characters; these never end a sentence. Questions, exclamations,

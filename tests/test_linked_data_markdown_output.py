@@ -63,6 +63,17 @@ class OutputFixture:
 
 
 class TestMarkdownOutput(OutputFixture, unittest.TestCase):
+    def test_fences_in_list_items_and_quotes_compile_and_stay_code(self):
+        # Compiled at d3e3d96. The output check must read these fences as analysis does.
+        for layout in ('- a\n- ```\n  ' + CLAIM + '\n  ```\n', '> ```\n> ' + CLAIM + '\n> ```\n'):
+            body = MARKED + '\n\n' + layout
+            for profile in (OUTPUT_PROFILE, 'portable-markdown-v2'):
+                with self.subTest(layout=layout, profile=profile):
+                    result = self.compile(body, profile=profile)
+                    self.assertEqual(len(result.assertions), 1)
+                    self.assertTrue(result.markdown.endswith(layout))
+                    self.assertIn(layout, result.markdown_with_anchors())
+
     def test_film_adaptation_and_sequence_keep_the_authored_direction(self):
         entity = 'http://www.wikidata.org/entity/'
         direct = 'http://www.wikidata.org/prop/direct/'

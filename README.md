@@ -455,9 +455,12 @@ count both kinds of reference and are not source offsets.
   `controlled-periods-v2` boundary profile, a period after a word, followed by
   whitespace, also ends a sentence. A period after a single letter or a common
   abbreviation such as `Dr.`, `Mr.`, `No.` or `etc.` is refused, so
-  `Mr. :felix is in :garden.` never yields a claim. A word with a capital
-  matches the list in any case (`MR.`, `Cf.`); an all-lowercase word must be a
-  listed lowercase form, so `no.` and `sat.` still end sentences. The list
+  `Mr. :felix is in :garden.` never yields a claim. A capitalised word
+  matches the list in any case (`Cf.`, `Ibid.`), and an all-capital word must
+  be a personal title or rank (`MR.`, `SGT.`), so `CA.` and `NO.` end
+  sentences. An all-lowercase word must be a listed lowercase form, so `no.`
+  and `sat.` still end sentences. `al` counts only in `et al.`, so `Al.` ends
+  one too. The list
   cannot cover every abbreviation, and a neighbouring sentence is never read as
   a qualifier: `:felix is in :garden. Allegedly.` still asserts the location.
   Write a doubted or negated relationship as ordinary prose, not as a
