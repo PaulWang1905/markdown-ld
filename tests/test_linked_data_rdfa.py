@@ -4,13 +4,13 @@ import unittest
 from xml.etree.ElementTree import fromstring
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data.analysis import analyze_statements
-from oxie_linked_data.compiler import DocumentInput, compile_references
-from oxie_linked_data.markdown_output import compile_markdown
-from oxie_linked_data.rdfa import RdfaError
-from oxie_linked_data.rendering import render_statements
-from oxie_linked_data.serialization import document_graph
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld.analysis import analyze_statements
+from markdown_ld.compiler import DocumentInput, compile_references
+from markdown_ld.markdown_output import compile_markdown
+from markdown_ld.rdfa import RdfaError
+from markdown_ld.rendering import AnchorError, render_statements
+from markdown_ld.serialization import document_graph
+from markdown_ld.workspace import load_workspace
 
 
 BASE = 'https://example.org/#'
@@ -108,6 +108,14 @@ class TestRdfaSentences(unittest.TestCase):
         doc = self.compile(body, ACTIVE)
         self.assertEqual(doc.assertions[0].triple.subject, BASE+'felix')
         self.assertEqual([d.code for d in doc.diagnostics], ['rdfa_wording'])
+        for wording in ('Nobody is in the garden.', 'Nothing is in the garden.', 'In the garden, no cat is resting.'):
+            with self.subTest(wording=wording):
+                doc = self.compile('['+wording+']'+ROLES, ACTIVE)
+                self.assertEqual(len(doc.assertions), 1)
+                self.assertEqual([d.code for d in doc.diagnostics], ['rdfa_wording'])
+        for wording in ('Felix is in the garden.', "Felix is in Noël's garden."):
+            with self.subTest(wording=wording):
+                self.assertEqual(self.compile('['+wording+']'+ROLES, ACTIVE).diagnostics, ())
 
     def test_protected_examples_and_ordinary_documents_stay_inert(self):
         for body in ('`'+SPAN+'`', '    '+SPAN, '```md\n'+SPAN+'\n```'):
@@ -172,14 +180,14 @@ class TestRdfaSentences(unittest.TestCase):
         self.assertCountEqual(ids, ['pet', *(m.anchor for m in doc.mentions), *(r.anchor for r in doc.assertion_sources)])
         self.assertEqual(dom.find(".//*[@id='pet']").text, 'Felix')
         self.assertEqual(doc.provenance.workspace_digest, hashlib.sha256(RULES.encode()).hexdigest())
-        duplicate = DocumentInput('conflict.md', marked.replace('#pet', '#oxield-mention-1'), HEADER)
-        for document in (duplicate, DocumentInput('upper.md', marked.replace('#pet', 'ID="oxield-mention-1"'), HEADER)):
-            with self.assertRaisesRegex(ValueError, 'conflicts with authored ID'):
+        duplicate = DocumentInput('conflict.md', marked.replace('#pet', '#markdown-ld-mention-1'), HEADER)
+        for document in (duplicate, DocumentInput('upper.md', marked.replace('#pet', 'ID="markdown-ld-mention-1"'), HEADER)):
+            with self.assertRaisesRegex(AnchorError, 'conflicts with authored ID'):
                 render_statements(document, workspace=self.workspace, anchors=True)
 
     def test_authored_mention_and_claim_ids_survive_an_inserted_earlier_mention(self):
         import markdown
-        from oxie_linked_data.python_markdown_source import OUTPUT_EXTENSIONS
+        from markdown_ld.python_markdown_source import OUTPUT_EXTENSIONS
 
         for syntax in ('#resting', 'id="resting"'):
             sentence = '[[Felix](:felix){#pet} is resting.]' + ROLES[:-1] + ' ' + syntax + '}'
@@ -210,12 +218,12 @@ class TestRdfaSentences(unittest.TestCase):
         self.assertEqual(unquote(urlsplit(link.href).fragment), 'café&cat')
         target = fromstring(render_statements(doc, workspace=self.workspace, anchors=True).html).find('.//a')
         self.assertEqual(target.get('id'), link.mention.authored_anchor)
-        with self.assertRaisesRegex(ValueError, 'multiple HTML ID attributes'):
+        with self.assertRaisesRegex(AnchorError, 'multiple HTML ID attributes'):
             self.compile('[one](:felix){id=one ID=two}')
-        with self.assertRaisesRegex(ValueError, 'duplicate authored ID'):
+        with self.assertRaisesRegex(AnchorError, 'cats.md: .*duplicate authored ID'):
             self.compile('[one](:felix){#pet} and [two](:garden){#pet}.')
-        with self.assertRaisesRegex(ValueError, 'conflicts with authored ID'):
-            self.compile('[one](:felix){#oxield-mention-1}').markdown_with_anchors()
+        with self.assertRaisesRegex(AnchorError, 'conflicts with authored ID'):
+            self.compile('[one](:felix){#markdown-ld-mention-1}').markdown_with_anchors()
         for invalid in ('#bad/id', 'id="with space"', '#same id=same'):
             with self.subTest(invalid=invalid), self.assertRaises(RdfaError):
                 self.compile(SPAN[:-1]+' '+invalid+'}')
@@ -269,7 +277,7 @@ class TestRdfaSentences(unittest.TestCase):
         named = DocumentInput('a.md', MARKED + '\n\n:felix', HEADER, PAGE + '?v=1#old')
         local = DocumentInput('b.md', '[Another cat](:felix) and `:felix`.', ACTIVE)
         plain = DocumentInput('plain.md', ':felix')
-        data = DocumentInput('data.md', '~~~oxie-rdf\n:felix :p :garden .\n~~~', ACTIVE)
+        data = DocumentInput('data.md', '~~~markdown-ld\n:felix :p :garden .\n~~~', ACTIVE)
         batch = compile_markdown([named, local, data, plain], workspace=self.workspace)
         matches = batch.backlinks(BASE + 'felix')
         self.assertEqual([m.document.source for m in matches], ['a.md', 'a.md', 'b.md'])

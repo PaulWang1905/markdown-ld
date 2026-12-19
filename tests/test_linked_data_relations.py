@@ -2,7 +2,7 @@
 import unittest
 from dataclasses import FrozenInstanceError
 
-from oxie_linked_data import RelationDefinition, RelationError, RelationRegistry
+from markdown_ld import RelationDefinition, RelationError, RelationRegistry
 
 
 LOCATED_IN = 'https://example.org/vocab#locatedIn'

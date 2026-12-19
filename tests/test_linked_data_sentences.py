@@ -5,11 +5,11 @@ import unittest
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
-from oxie_linked_data import RelationDefinition, RelationRegistry
-from oxie_linked_data.sentences import (
+from markdown_ld import RelationDefinition, RelationRegistry
+from markdown_ld.sentences import (
     SentenceError, SentenceReference, SentenceResult, UnsupportedInline, match_sentence,
 )
-from oxie_linked_data.statements import AssertionOccurrence, IriTriple
+from markdown_ld.statements import AssertionOccurrence, IriTriple
 
 
 NS = 'https://example.org/#'
@@ -388,8 +388,8 @@ class TestSentenceInputBoundary(unittest.TestCase):
         code = f'''
 import sys
 sys.path.insert(0, {str(root)!r})
-from oxie_linked_data.relations import RelationDefinition, RelationRegistry
-from oxie_linked_data.sentences import SentenceReference, match_sentence
+from markdown_ld.relations import RelationDefinition, RelationRegistry
+from markdown_ld.sentences import SentenceReference, match_sentence
 ns = 'https://example.org/#'
 registry = RelationRegistry([RelationDefinition(ns + 'locatedIn', 'en', ('is in',), 'rules')])
 parts = [SentenceReference(ns + 'felix', ':felix'), ' is in ',
@@ -407,8 +407,8 @@ for name in ('oxie', 'markdown', 'yaml', 'rdflib', 'pymdownx'):
 
 class TestSentenceMetadataIntegration(unittest.TestCase):
     def test_document_configuration_drives_matching_without_rebinding_inherited_rules(self):
-        from oxie_linked_data.metadata import load_document_metadata
-        from oxie_linked_data.workspace import load_workspace
+        from markdown_ld.metadata import load_document_metadata
+        from markdown_ld.workspace import load_workspace
 
         workspace = load_workspace('''version: 1
 language: en

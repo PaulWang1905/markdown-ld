@@ -19,6 +19,16 @@ from .sentences import SentenceReference
 from .statements import AssertionOccurrence
 from .structured import read_structured_body
 from .workspace import Workspace
+from .python_markdown_fences import convert_markdown
+
+
+class AnchorError(ValueError):
+    '''An authored or generated fragment identifier is invalid, repeated or conflicting.
+
+    Authored IDs must be unique within a document whether or not occurrence
+    anchors are requested: they stay in the prepared Markdown and rendered HTML,
+    and backlinks use them as targets.
+    '''
 
 
 @dataclass(frozen=True)
@@ -121,7 +131,8 @@ def _render_statements(document, *, workspace=None, labels=None, extensions=(),
     from markdown.util import AtomicString
 
     if metadata is None:
-        html = markdown.Markdown(extensions=profile, extension_configs=configs).convert(document.body)
+        html = convert_markdown(markdown.Markdown(extensions=profile, extension_configs=configs),
+                                document.body, document.source)
         return RenderedStatements(html, StatementAnalysis(document.source, None, None))
     if structured is None:
         structured = read_structured_body(document, metadata, extensions=profile, extension_configs=configs)
@@ -161,7 +172,7 @@ def _render_statements(document, *, workspace=None, labels=None, extensions=(),
                 wrapper = Element('span', html_attributes(candidate.assertion.triple) if rdfa else {})
                 wraps.append((first, last, wrapper))
                 if anchors:
-                    node_anchors[wrapper] = f'oxield-assertion-{candidate.ordinal}'
+                    node_anchors[wrapper] = f'markdown-ld-assertion-{candidate.ordinal}'
             for part in candidate.segment.parts:
                 if not isinstance(part, SentenceReference):
                     continue
@@ -191,17 +202,17 @@ def _render_statements(document, *, workspace=None, labels=None, extensions=(),
             for key, value in node.attrib.items():
                 if key.lower() == 'id':
                     if node in ids:
-                        raise ValueError(f'{document.source}: multiple HTML ID attributes on one element')
+                        raise AnchorError(f'{document.source}: multiple HTML ID attributes on one element')
                     ids[node] = decoded(value)
         mention_ids.extend(ids.get(node) for node in reference_mentions)
         authored_ids.extend(ids.values())
         if anchors or any(value is not None for value in mention_ids) or any(node in ids for node in explicit_nodes):
             _check_anchor_ids(authored_ids, (), document.source)
         if anchors:
-            node_anchors.update((node, f'oxield-mention-{mention.ordinal}')
+            node_anchors.update((node, f'markdown-ld-mention-{mention.ordinal}')
                                 for node, mention in reference_mentions.items())
             first = len(analysis.candidates) + len(structured.assertions) + 1
-            node_anchors.update((node, f'oxield-assertion-{i}') for i, node in enumerate(explicit_nodes, first))
+            node_anchors.update((node, f'markdown-ld-assertion-{i}') for i, node in enumerate(explicit_nodes, first))
         if wraps or node_anchors:
             _mark_occurrences(root, wraps, node_anchors, decoded, document.source, ids)
 
@@ -228,11 +239,11 @@ def _check_anchor_ids(authored, generated, source):
     seen = set()
     for value in authored:
         if not value or any(c.isspace() or ord(c) < 32 for c in value) or value in seen:
-            raise ValueError(f'{source}: empty, ambiguous or duplicate authored ID {value!r}')
+            raise AnchorError(f'{source}: empty, ambiguous or duplicate authored ID {value!r}')
         seen.add(value)
     collisions = seen.intersection(generated)
     if collisions:
-        raise ValueError(f'{source}: occurrence anchor conflicts with authored ID {min(collisions)!r}')
+        raise AnchorError(f'{source}: occurrence anchor conflicts with authored ID {min(collisions)!r}')
 
 
 def _mark_occurrences(root, wraps, anchors, decoded, source, authored_ids):

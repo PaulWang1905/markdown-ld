@@ -12,6 +12,7 @@ from .python_markdown_bare import BareDiagnostic
 from .python_markdown_labels import LabelDiagnostic, collect_link_labels
 from .structured import read_structured_body
 from .workspace import Workspace
+from .python_markdown_fences import convert_markdown
 
 
 DocumentDiagnostic = Union[PrefixOverride, LinkDiagnostic, BareDiagnostic, LabelDiagnostic]
@@ -130,8 +131,8 @@ def compile_references(documents: Iterable[DocumentInput], *,
     for document, context, analysis in zip(snapshots, contexts, analyses):
         if context is None:
             import markdown
-            html = markdown.Markdown(extensions=profile,
-                                     extension_configs=deepcopy(configs)).convert(document.body)
+            html = convert_markdown(markdown.Markdown(extensions=profile, extension_configs=deepcopy(configs)),
+                                    document.body, document.source)
             results.append(CompiledDocument(document.source, None, html))
         else:
             rendered = render_mentions(

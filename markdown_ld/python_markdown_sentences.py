@@ -1,4 +1,5 @@
 '''Project original Markdown into container inputs; no segmentation or assertions.'''
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 from html import unescape
@@ -12,6 +13,12 @@ from .rdfa import RdfaError, html_attributes, validate_wording
 from .segmentation import SegmentationError, segment_sentences
 from .statements import IriTriple
 from .sentences import ReferenceOrigin, SentencePart, SentenceReference, UnsupportedInline
+from .python_markdown_fences import convert_markdown
+
+
+# Words that usually deny an explicitly asserted RDFa clause. Contractions such
+# as "isn't" never reach this check: the clause validator refuses them.
+_NEGATIONS = frozenset(('not', 'never', 'no', 'nobody', 'none', 'nothing', 'neither', 'nor', 'nowhere', 'cannot'))
 
 
 @dataclass(frozen=True)
@@ -268,7 +275,7 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                                 raise RdfaError(f'{source}: missing RDFa sentence boundary')
                             wording = decoded(''.join(child.itertext()))
                             validate_wording(wording, source)
-                            if set(wording.lower().split()) & {'not', 'never', 'no'}:
+                            if _NEGATIONS.intersection(re.findall(r'[^\W\d_]+', wording.lower())):
                                 wording_diagnostics.append(ProjectionDiagnostic(source, 'rdfa_wording',
                                     'negative wording in an explicitly asserted positive RDFa triple'))
                             explicit.append(links.rdfa[child][0])
@@ -305,7 +312,7 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
         TrackEntities(converter.inlinePatterns['entity'].pattern, converter), 'entity', 80)
     converter.preprocessors.register(TrackBlocks(converter), 'html_block', 20)
     converter.treeprocessors.register(ProjectContainers(converter), 'sentence_inputs', -3)
-    html = converter.convert(text)
+    html = convert_markdown(converter, text, source)
     if projection is None:
         # Markdown returns early for an empty/whitespace-only body.
         finish()

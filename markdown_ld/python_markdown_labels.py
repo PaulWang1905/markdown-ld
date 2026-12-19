@@ -6,6 +6,7 @@ from typing import Iterable, Mapping, Optional, Tuple, Union
 from .labels import LabelCandidate, LabelKind
 from .namespaces import NamespaceMap
 from .python_markdown import LinkDiagnostic, _classes, _install_link_processors
+from .python_markdown_fences import convert_markdown
 
 
 @dataclass(frozen=True)
@@ -145,7 +146,7 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
             raise ValueError('unsupported Markdown HTML block processor for link labels')
         blocks.register(TrackHtmlBlocks(converter.parser), 'markdown_block', 105)
     converter.treeprocessors.register(CollectLabels(converter), 'linked_data_labels', -2)
-    converter.convert(text)
+    convert_markdown(converter, text, source)
     diagnostics = tuple(links.diagnostics)
     if raw_html:
         return MarkdownLinkLabels((), (*diagnostics, LabelDiagnostic(

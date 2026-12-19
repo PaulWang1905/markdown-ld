@@ -111,7 +111,7 @@ def install_rdfa(converter, namespaces, source, enabled):
             if not enabled:
                 raise RdfaError(f'{source}: RDFa sentences require statement compilation')
             triple, stop, anchor = parsed
-            node = Element('oxield-sentence', html_attributes(triple, anchor))
+            node = Element('markdown-ld-sentence', html_attributes(triple, anchor))
             node.text = wording
             spans[node] = (triple, anchor)
             return node, match.start(), stop

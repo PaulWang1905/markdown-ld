@@ -8,9 +8,9 @@ import rdflib
 from rdflib import Graph, Literal, Namespace, RDF
 from rdflib.compare import isomorphic
 
-from oxie_linked_data.compiler import DocumentInput
-from oxie_linked_data.markdown_output import compile_markdown
-from oxie_linked_data.serialization import document_graph, serialize_jsonld, serialize_turtle
+from markdown_ld.compiler import DocumentInput
+from markdown_ld.markdown_output import compile_markdown
+from markdown_ld.serialization import document_graph, serialize_jsonld, serialize_turtle
 
 
 MF = Namespace('http://www.w3.org/2001/sw/DataAccess/tests/test-manifest#')
@@ -41,13 +41,13 @@ def check_case(manifest, case, directory, base):
     fence = '~~~'
     while fence in data:
         fence += '~'
-    body = fence + 'oxie-rdf\n' + data + '\n' + fence
+    body = fence + 'markdown-ld\n' + data + '\n' + fence
     doc = DocumentInput(action.name, body, 'LinkedData: {version: 1}', urljoin(base, action.name))
     negative = kind in (RDFT.TestTurtleNegativeSyntax, RDFT.TestTurtleNegativeEval)
     try:
         compiled, = compile_markdown([doc]).documents
     except ValueError as error:
-        if negative and 'invalid oxie-rdf Turtle:' in str(error):
+        if negative and 'invalid Turtle in markdown-ld fence:' in str(error):
             return 'negative'
         raise
     if negative:

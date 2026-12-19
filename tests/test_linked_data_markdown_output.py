@@ -10,15 +10,15 @@ from unittest.mock import patch
 import markdown
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data.analysis import StatementAnalysisError, analyze_statements
-from oxie_linked_data.compiler import DocumentInput
-from oxie_linked_data.labels import LabelConflictError
-from oxie_linked_data.markdown_output import MarkdownOutputError, compile_markdown
-from oxie_linked_data.metadata import MetadataError
-from oxie_linked_data.python_markdown import MarkdownLinkError
-from oxie_linked_data.python_markdown_source import OUTPUT_EXTENSIONS, OUTPUT_PROFILE
-from oxie_linked_data.rendering import render_statements
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld.analysis import StatementAnalysisError, analyze_statements
+from markdown_ld.compiler import DocumentInput
+from markdown_ld.labels import LabelConflictError
+from markdown_ld.markdown_output import MarkdownOutputError, compile_markdown
+from markdown_ld.metadata import MetadataError
+from markdown_ld.python_markdown import MarkdownLinkError
+from markdown_ld.python_markdown_source import OUTPUT_EXTENSIONS, OUTPUT_PROFILE
+from markdown_ld.rendering import render_statements
+from markdown_ld.workspace import load_workspace
 
 
 BASE = 'https://example.org/#'
@@ -65,7 +65,10 @@ class OutputFixture:
 class TestMarkdownOutput(OutputFixture, unittest.TestCase):
     def test_fences_in_list_items_and_quotes_compile_and_stay_code(self):
         # Compiled at d3e3d96. The output check must read these fences as analysis does.
-        for layout in ('- a\n- ```\n  ' + CLAIM + '\n  ```\n', '> ```\n> ' + CLAIM + '\n> ```\n'):
+        # The last two were refused under v1 as an unclosed code span and as strikethrough.
+        for layout in ('- a\n- ```\n  ' + CLAIM + '\n  ```\n', '> ```\n> ' + CLAIM + '\n> ```\n',
+                       '1. a\n\n   ```bash\n   ' + CLAIM + '\n\n   python -m x\n   ```\n',
+                       '> ~~~\n> ' + CLAIM + '\n> ~~~\n'):
             body = MARKED + '\n\n' + layout
             for profile in (OUTPUT_PROFILE, 'portable-markdown-v2'):
                 with self.subTest(layout=layout, profile=profile):
@@ -73,6 +76,24 @@ class TestMarkdownOutput(OutputFixture, unittest.TestCase):
                     self.assertEqual(len(result.assertions), 1)
                     self.assertTrue(result.markdown.endswith(layout))
                     self.assertIn(layout, result.markdown_with_anchors())
+        for profile in (OUTPUT_PROFILE, 'portable-markdown-v2'):
+            with self.subTest(profile=profile), self.assertRaisesRegex(MarkdownOutputError, 'unclosed code fence'):
+                self.compile(MARKED + '\n\n> ```\n> ' + CLAIM + '\n\nAfter.', profile=profile)
+
+    def test_escaped_colons_in_link_text_images_and_inline_titles(self):
+        # Analysis reads \: as a colon; the portable profiles need a character reference.
+        # Definition titles keep the backslash in both, and code keeps it literally.
+        for body, expected in (
+                ('See [a\\:b](https://example.org/x).', 'See [a&#58;b](https://example.org/x).'),
+                ('See [a\\:b](:felix).', 'See [a&#58;b](<' + BASE + 'felix>).'),
+                ('See ![a\\:b](https://example.org/i.png).', 'See ![a&#58;b](https://example.org/i.png).'),
+                ('See [a](https://example.org/x "t\\:x").', 'See [a](https://example.org/x "t&#58;x").'),
+                ('See [`a\\:b`](https://example.org/x).', 'See [`a\\:b`](https://example.org/x).'),
+                ('See [a\\:b][r].\n\n[r]: https://example.org/x "t\\:x"',
+                 'See [a&#58;b][r].\n\n[r]: https://example.org/x "t\\:x"')):
+            for profile in (OUTPUT_PROFILE, 'portable-markdown-v2'):
+                with self.subTest(body=body, profile=profile):
+                    self.assertEqual(self.compile(body, REFERENCES, profile=profile).markdown, expected)
 
     def test_film_adaptation_and_sequence_keep_the_authored_direction(self):
         entity = 'http://www.wikidata.org/entity/'
@@ -392,7 +413,7 @@ class TestMarkdownMetadata(OutputFixture, unittest.TestCase):
             return len(text) if newline < 0 else newline + 1
 
         header = 'Title: Yojimbo\nLinkedData: {version: 1}\rAuthor: Karin\n'
-        with patch('oxie_linked_data.python_markdown_source._line_end', line_feed_only), \
+        with patch('markdown_ld.python_markdown_source._line_end', line_feed_only), \
                 self.assertRaisesRegex(MarkdownOutputError, 'would change other metadata'):
             self.compile(':felix', header)
 
@@ -468,7 +489,7 @@ class TestMarkdownBatch(OutputFixture, unittest.TestCase):
     def test_late_fatal_statement_is_validated_before_any_source_rewriting(self):
         docs = [DocumentInput('good.md', CLAIM, SENTENCES),
                 DocumentInput('bad.md', MARKED + ' Ask Dr. Lee.', SENTENCES)]
-        with patch('oxie_linked_data.markdown_output._rewrite_body') as rewrite:
+        with patch('markdown_ld.markdown_output._rewrite_body') as rewrite:
             with self.assertRaises(StatementAnalysisError):
                 compile_markdown(docs, workspace=self.workspace)
             rewrite.assert_not_called()
@@ -495,14 +516,14 @@ class TestMarkdownBatch(OutputFixture, unittest.TestCase):
 
     def test_batch_reuses_the_validated_catalogue_for_every_document(self):
         docs = [DocumentInput(f'cats-{index}.md', CLAIM, SENTENCES) for index in range(3)]
-        with patch('oxie_linked_data.rendering.collect_labels') as local:
+        with patch('markdown_ld.rendering.collect_labels') as local:
             batch = compile_markdown(docs, workspace=self.workspace)
         local.assert_not_called()
         self.assertEqual([item.markdown for item in batch.documents], ['Felix is in the garden.'] * 3)
         # A conflict in the last document still fails the batch before rendering.
         conflict = DocumentInput('late.md', CLAIM, SENTENCES.replace(
             '}}', '}, terms: {":felix": {labels: {en: Other}}}}'))
-        with patch('oxie_linked_data.rendering._convert_sentence_inputs') as convert:
+        with patch('markdown_ld.rendering._convert_sentence_inputs') as convert:
             with self.assertRaises(LabelConflictError):
                 compile_markdown([*docs, conflict], workspace=self.workspace)
         convert.assert_not_called()
@@ -519,7 +540,7 @@ class TestMarkdownBatch(OutputFixture, unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         code = f'''import sys
 sys.path.insert(0, {str(root)!r})
-from oxie_linked_data.markdown_output import compile_markdown, MarkdownCompilation
+from markdown_ld.markdown_output import compile_markdown, MarkdownCompilation
 assert all(name not in sys.modules for name in ('markdown', 'yaml', 'oxie', 'rdflib', 'pyoxigraph', 'pymdownx'))
 '''
         result = subprocess.run([sys.executable, '-I', '-S', '-c', code], capture_output=True, text=True, timeout=30)

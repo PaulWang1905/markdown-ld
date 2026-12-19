@@ -5,8 +5,8 @@ from html.parser import HTMLParser
 import markdown
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data import NamespaceMap
-from oxie_linked_data.python_markdown import MarkdownLinkError, render_link_mentions
+from markdown_ld import NamespaceMap
+from markdown_ld.python_markdown import MarkdownLinkError, render_link_mentions
 
 
 BASE = 'https://example.org/entities.html#'

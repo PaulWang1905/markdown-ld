@@ -8,7 +8,7 @@ from typing import Optional
 from .bare import _OPEN, _START, _iter_bare_candidates
 from .python_markdown import _semantic
 from .python_markdown_bare import _attribute_ranges
-from .python_markdown_fences import install_fence_fallback
+from .python_markdown_fences import convert_markdown, install_fence_fallback
 from .rdfa import parse_roles
 
 
@@ -43,7 +43,7 @@ def output_extensions(profile):
         try:
             import pymdownx
         except ImportError as error:
-            raise ValueError(f'{profile} requires the oxield[markdown] extra') from error
+            raise ValueError(f'{profile} requires the markdown-ld[markdown] extra') from error
         return EXPANDED_EXTENSIONS
     raise ValueError(f'unknown Markdown output profile {profile!r}')
 
@@ -88,6 +88,33 @@ def _plain_markdown(text):
                    else f'&#{ord(char)};' for char in text)
 
 
+def _escaped_colons(text, start, end, code_spans=True):
+    '''Return offsets of backslash-escaped colons, skipping code spans where they apply.
+
+    The compiler's own Markdown reads ``\\:`` in text and inline titles as a
+    colon; the portable profiles do not, so each is written as ``&#58;``.
+    Reference definition titles keep their backslash in both.
+    '''
+    found = []
+    cursor = start
+    while cursor < end:
+        char = text[cursor]
+        if char == '\\':
+            if cursor + 1 < end and text[cursor + 1] == ':':
+                found.append(cursor)
+            cursor += 2
+        elif char == '`' and code_spans:
+            width = len(text[cursor:end]) - len(text[cursor:end].lstrip('`'))
+            marker = '`' * width
+            closing = text.find(marker, cursor + width, end)
+            while closing >= 0 and closing + width < end and text[closing + width] == '`':
+                closing = text.find(marker, closing + width + 1, end)
+            cursor = closing + width if closing >= 0 else cursor + width
+        else:
+            cursor += 1
+    return found
+
+
 def _apply_edits(text, edits, source):
     parts = []
     previous = 0
@@ -128,34 +155,46 @@ def _nested_item_starts(text):
     return nested
 
 
+def _protected_lines(text, source, profile):
+    '''Return the line indices of CommonMark fences and rules, in any list or quote.
+
+    The fence fallback renders exactly these fence ranges as code, and a rule is
+    never prose, whatever its indentation or container prefix.
+    '''
+    if ('```' not in text and '~~~' not in text
+            and not re.search(r'^[> \t]*(?:[*_-][ \t]*){3,}\r?$', text, re.M)):
+        return frozenset()
+    from markdown_it import MarkdownIt
+
+    lines = set()
+    for token in MarkdownIt('commonmark').disable('inline').parse(text):
+        if token.type == 'fence':
+            first, stop = token.map
+            content_lines = token.content.count('\n') + int(bool(token.content) and not token.content.endswith('\n'))
+            if stop - first != content_lines + 2:
+                raise MarkdownOutputError('unclosed code fence (' + profile + ')', source)
+            lines.update(range(first, stop))
+        elif token.type == 'hr':
+            lines.update(range(*token.map))
+    return lines
+
+
 def _source_runs(text, source):
     '''Yield inline source ranges between blank lines, code blocks and rules.'''
     cursor = 0
     run_start = 0
     nested = _nested_item_starts(text)
-    fence = None
-    for line in _LINE.findall(text):
+    fenced = _protected_lines(text, source, OUTPUT_PROFILE)
+    for index, line in enumerate(_LINE.findall(text)):
         end = cursor + len(line)
-        if fence is not None:
-            if re.fullmatch(re.escape(fence[0]) + '{' + str(fence[1]) + r',}[ \t]*(?:\r?\n)?', line):
-                fence = None
-            cursor = end
-            run_start = end
-            continue
-        opening = re.match(r'^(`{3,}|~{3,})[^\r\n]*', line)
         indented_code = line.startswith(('    ', '\t')) and cursor not in nested
-        protected = bool(opening or indented_code or re.fullmatch(
+        protected = bool(index in fenced or indented_code or re.fullmatch(
             r' {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})(?:\r?\n)?', line))
         if protected or not line.strip():
             if run_start < cursor:
                 yield run_start, cursor
             run_start = end
-        if opening:
-            marker = opening.group(1)
-            fence = (marker[0], len(marker))
         cursor = end
-    if fence is not None:
-        raise MarkdownOutputError('unclosed code fence (' + OUTPUT_PROFILE + ')', source)
     if run_start < len(text):
         yield run_start, len(text)
 
@@ -191,7 +230,7 @@ def _definition_blocks(text, source):
 
 
 def _expanded_blocks(text, source):
-    '''Map v2 code and definitions before scanning the remaining authored paragraphs.'''
+    '''Map v2 code, link definitions and footnote labels before scanning the prose.'''
     from markdown.blockprocessors import ReferenceProcessor
     from markdown_it import MarkdownIt
 
@@ -225,12 +264,15 @@ def _expanded_blocks(text, source):
                                                 offsets[first] + match.end(2), match[5] or match[6] or '')
         protected.update(range(first, stop))
     prose = []
+    footnotes = set()
     start = None
     in_notes = False
     for index, line in enumerate(lines):
         if index not in protected and line.strip():
-            if re.match(r' {0,3}\[\^[^\]\s]+\]:', line):
+            note = re.match(r' {0,3}\[\^([^\]\s]+)\]:', line)
+            if note:
                 in_notes = True
+                footnotes.add(note.group(1))
             elif in_notes and not line.startswith(('    ', '\t')):
                 raise MarkdownOutputError('place footnote definitions at the end for portable source ranges', source)
             if start is None:
@@ -240,7 +282,7 @@ def _expanded_blocks(text, source):
             start = None
     if start is not None:
         prose.append((start, len(text)))
-    return definitions, prose
+    return definitions, prose, frozenset(footnotes)
 
 
 def _scan_source(text, namespaces, source, profile=OUTPUT_PROFILE):
@@ -261,7 +303,10 @@ def _scan_source(text, namespaces, source, profile=OUTPUT_PROFILE):
         fail('control characters are unsupported in authored Markdown')
 
     expanded = profile == EXPANDED_PROFILE
-    definitions, prose = _expanded_blocks(text, source) if expanded else _definition_blocks(text, source)
+    if expanded:
+        definitions, prose, footnotes = _expanded_blocks(text, source)
+    else:
+        (definitions, prose), footnotes = _definition_blocks(text, source), frozenset()
     if expanded:
         from pymdownx import arithmatex
         math = re.compile('|'.join((arithmatex.RE_DOLLAR_BLOCK, arithmatex.RE_BRACKET_BLOCK,
@@ -338,6 +383,7 @@ def _scan_source(text, namespaces, source, profile=OUTPUT_PROFILE):
                           MarkdownEdit(cursor - 1, stop, '</span>' if anchor else '')))
             inline(opening + 1, cursor - 1)
             return stop
+        edits.extend(MarkdownEdit(i, i + 2, '&#58;') for i in _escaped_colons(text, opening + 1, cursor - 1))
         definition = None
         shortcut = False
         wording = text[opening + 1:cursor - 1]
@@ -404,8 +450,11 @@ def _scan_source(text, namespaces, source, profile=OUTPUT_PROFILE):
         if cursor < end and text[cursor] in ('"', "'"):
             quote = text[cursor]
             cursor += 1
+            title = cursor
             while cursor < end and text[cursor] != quote:
                 cursor += 2 if text[cursor] == '\\' else 1
+            edits.extend(MarkdownEdit(i, i + 2, '&#58;')
+                         for i in _escaped_colons(text, title, min(cursor, end), code_spans=False))
             cursor += 1
             while cursor < end and text[cursor].isspace():
                 cursor += 1
@@ -424,8 +473,17 @@ def _scan_source(text, namespaces, source, profile=OUTPUT_PROFILE):
                         cursor = expr.end()
                         continue
                 if text.startswith('[^', cursor):
-                    note = re.match(r'\[\^[^\]\s]+\]', text[cursor:end])
-                    if note:
+                    note = re.match(r'\[\^([^\]\s]+)\]', text[cursor:end])
+                    # Python-Markdown reads [^x] as a footnote only when x is
+                    # defined. Otherwise [^x][cat] and [^x](url) are links, and
+                    # a lone [^x] stays literal text.
+                    # Python-Markdown also allows one whitespace character
+                    # before a reference label: [^x] [ref] is one link.
+                    if (note and note.group(1) not in footnotes
+                            and re.match(r'\s\[', text[cursor + note.end():end])):
+                        fail('an undefined footnote label before a spaced reference link is ambiguous')
+                    if note and (note.group(1) in footnotes
+                                 or not text.startswith(('[', '('), cursor + note.end())):
                         cursor += note.end()
                         continue
                 if text.startswith('~~', cursor):
@@ -550,7 +608,7 @@ def _render_output(body, profile, source):
 
     converter = markdown.Markdown(extensions=output_extensions(profile))
     install_fence_fallback(converter, source)
-    return converter.convert(body)
+    return convert_markdown(converter, body, source)
 
 
 def _verify_markers(body, marked, anchors, profile, source):

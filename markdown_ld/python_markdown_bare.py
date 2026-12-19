@@ -8,6 +8,7 @@ from xml.etree.ElementTree import Element
 from .bare import _OPEN, _iter_bare_candidates
 from .labels import LabelCatalog, LabelChoice
 from .namespaces import NamespaceError, NamespaceMap
+from .python_markdown_fences import convert_markdown
 
 
 _START = r'(?<![^\s' + re.escape(''.join(sorted(_OPEN))) + r'])(?:[A-Za-z][A-Za-z0-9_-]*)?:'
@@ -88,10 +89,11 @@ def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
                                   extension_configs=dict(extension_configs or {}))
     state = _install_bare_processors(converter, namespaces, source, labels,
                                      language, workspace_language)
-    html = converter.convert(text)
+    html = convert_markdown(converter, text, source)
     if state.inline_html:
-        baseline = markdown.Markdown(extensions=[*profile, 'attr_list'],
-                                     extension_configs=dict(extension_configs or {})).convert(text)
+        baseline = convert_markdown(markdown.Markdown(extensions=[*profile, 'attr_list'],
+                                                      extension_configs=dict(extension_configs or {})),
+                                    text, source)
         return BareMarkdown(baseline, (), (_raw_html_diagnostic(source),))
     if state.errors:
         raise next(iter(state.errors.values()))

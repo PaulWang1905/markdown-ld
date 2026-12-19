@@ -6,9 +6,9 @@ from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from oxie_linked_data import LabelCandidate, LabelCatalog, LabelKind, NamespaceMap
-from oxie_linked_data.sentence_labels import select_reference_label
-from oxie_linked_data.sentences import ReferenceOrigin, SentenceReference, UnsupportedInline
+from markdown_ld import LabelCandidate, LabelCatalog, LabelKind, NamespaceMap
+from markdown_ld.sentence_labels import select_reference_label
+from markdown_ld.sentences import ReferenceOrigin, SentenceReference, UnsupportedInline
 
 
 BASE = 'https://example.org/#'
@@ -26,7 +26,7 @@ HEADER = '''LinkedData:
 
 
 def project(text, profile='default', **options):
-    from oxie_linked_data.python_markdown_sentences import project_sentence_inputs
+    from markdown_ld.python_markdown_sentences import project_sentence_inputs
     settings = dict(source='cats.md', namespaces=NAMES)
     if profile == 'default':
         from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
@@ -42,8 +42,8 @@ def references(projection):
 
 
 def analyze(body, header=HEADER):
-    from oxie_linked_data.analysis import analyze_statements
-    from oxie_linked_data.compiler import DocumentInput
+    from markdown_ld.analysis import analyze_statements
+    from markdown_ld.compiler import DocumentInput
     return analyze_statements(DocumentInput('cats.md', body, header))
 
 
@@ -230,7 +230,7 @@ class TestProjectedReferenceOrigins(unittest.TestCase):
 
 class TestOriginThroughAnalysis(unittest.TestCase):
     def test_segmentation_preserves_the_same_reference_objects_across_candidates(self):
-        from oxie_linked_data.segmentation import segment_sentences
+        from markdown_ld.segmentation import segment_sentences
         projection = project(':felix is in [garden](:garden). [:felix](:felix) is in :garden.')
         before = references(projection)
         segments = segment_sentences(projection.containers[0].parts, language='en')
@@ -252,8 +252,8 @@ class TestOriginThroughAnalysis(unittest.TestCase):
         self.assertIs(second, result.projection.containers[1].parts[0])
 
     def test_origin_does_not_change_pure_matching_results(self):
-        from oxie_linked_data.relations import RelationRegistry
-        from oxie_linked_data.sentences import match_sentence
+        from markdown_ld.relations import RelationRegistry
+        from markdown_ld.sentences import match_sentence
         result = analyze(':felix [is in](ont:locatedIn){.predicate} [garden](:garden).')
         parts = result.candidates[0].segment.parts
         without_origin = tuple(replace(part, origin=None) if isinstance(part, SentenceReference) else part
@@ -333,8 +333,8 @@ class TestOriginAwareLabelSelection(unittest.TestCase):
         self.assertIsNone(choice.diagnostic)
 
     def test_forward_collected_title_affects_only_bare_occurrences(self):
-        from oxie_linked_data.collection import collect_labels
-        from oxie_linked_data.metadata import load_document_metadata
+        from markdown_ld.collection import collect_labels
+        from markdown_ld.metadata import load_document_metadata
         header = 'Title: Felix\n' + HEADER.replace('  version: 1', '  version: 1\n  subject: ":felix"')
         later = load_document_metadata(header, source='later.md')
         result = analyze(':felix is in [:garden](:garden). [:felix](:felix) is in :garden.')
@@ -362,9 +362,9 @@ class TestOriginAwareLabelSelection(unittest.TestCase):
         code = f'''
 import sys
 sys.path.insert(0, {str(root)!r})
-from oxie_linked_data.labels import LabelCandidate, LabelCatalog, LabelKind
-from oxie_linked_data.sentences import SentenceReference, ReferenceOrigin
-from oxie_linked_data.sentence_labels import select_reference_label
+from markdown_ld.labels import LabelCandidate, LabelCatalog, LabelKind
+from markdown_ld.sentences import SentenceReference, ReferenceOrigin
+from markdown_ld.sentence_labels import select_reference_label
 iri = {BASE + 'felix'!r}
 labels = LabelCatalog([LabelCandidate(iri, 'Felix', 'en', LabelKind.TITLE, 'cats.md')])
 bare = SentenceReference(iri, ':felix', origin=ReferenceOrigin('bare', ':felix'))

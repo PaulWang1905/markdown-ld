@@ -87,8 +87,8 @@ def build_site(destination, inputs, *, linked_data=None, site_url='https://examp
         content = template.read_text(encoding='utf-8')
         if content.count('</head>') != 1:
             raise ValueError('expected one closing head tag in the fresh Oxie scaffold')
-        fragment = ('{% if link is defined and link in oxield_jsonld %}'
-                    '<script type="application/ld+json">{{ oxield_jsonld[link]|safe }}</script>'
+        fragment = ('{% if link is defined and link in markdown_ld_jsonld %}'
+                    '<script type="application/ld+json">{{ markdown_ld_jsonld[link]|safe }}</script>'
                     '{% endif %}\n</head>')
         content = content.replace('</head>', fragment)
         if 'entities/index.html' in files:
@@ -98,7 +98,7 @@ def build_site(destination, inputs, *, linked_data=None, site_url='https://examp
                                       'Entity catalogue</a>\n    </nav>')
         template.write_text(content, encoding='utf-8')
     site = Site(config)
-    site.env.globals['oxield_jsonld'] = inline
+    site.env.globals['markdown_ld_jsonld'] = inline
     if 'entities/index.html' in files:
         site_path = urlsplit(site_url).path.rstrip('/')
         def catalogue_href(canonical):

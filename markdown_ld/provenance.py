@@ -29,7 +29,7 @@ class SourceAssertion:
     @property
     def anchor(self) -> Optional[str]:
         '''Fragment identifier available in anchored HTML for visible prose claims.'''
-        return None if self.syntax == 'turtle' else f'oxield-assertion-{self.occurrence.ordinal}'
+        return None if self.syntax == 'turtle' else f'markdown-ld-assertion-{self.occurrence.ordinal}'
 
 
 @dataclass(frozen=True)

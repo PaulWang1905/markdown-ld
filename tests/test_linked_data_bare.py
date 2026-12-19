@@ -2,8 +2,8 @@
 import unittest
 from dataclasses import FrozenInstanceError
 
-from oxie_linked_data import LabelCandidate, LabelCatalog, LabelKind, NamespaceMap
-from oxie_linked_data.bare import scan_bare_candidates
+from markdown_ld import LabelCandidate, LabelCatalog, LabelKind, NamespaceMap
+from markdown_ld.bare import scan_bare_candidates
 
 
 def scan(text):

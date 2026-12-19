@@ -12,12 +12,12 @@ from uuid import uuid4
 
 from entity_pages import entity_pages
 
-from oxie_linked_data.compiler import DocumentInput
-from oxie_linked_data.markdown_output import MarkdownCompilation, compile_markdown
-from oxie_linked_data.python_markdown_source import EXPANDED_PROFILE, OUTPUT_PROFILE
-from oxie_linked_data.rdf_terms import BlankNode, RdfLiteral
-from oxie_linked_data.serialization import document_graph, serialize_dataset, serialize_jsonld, serialize_turtle
-from oxie_linked_data.workspace import Workspace, load_workspace
+from markdown_ld.compiler import DocumentInput
+from markdown_ld.markdown_output import MarkdownCompilation, compile_markdown
+from markdown_ld.python_markdown_source import EXPANDED_PROFILE, OUTPUT_PROFILE
+from markdown_ld.rdf_terms import BlankNode, RdfLiteral
+from markdown_ld.serialization import document_graph, serialize_dataset, serialize_jsonld, serialize_turtle
+from markdown_ld.workspace import Workspace, load_workspace
 
 
 HERE = Path(__file__).resolve().parent
@@ -155,7 +155,7 @@ def serialize_article_dataset(batch: MarkdownCompilation, workspace: Workspace,
 
     graph = Graph(bind_namespaces='none')
     graph.parse(catalogue, format='turtle')
-    programme = Namespace('https://example.org/oxield/')
+    programme = Namespace('https://example.org/markdown-ld/')
     schema = Namespace('https://schema.org/')
     labels = list(workspace.labels)
     for document in batch.documents:
@@ -259,7 +259,7 @@ def main() -> int:
                  if d.analysis.metadata and d.analysis.metadata.language), None)
             public_files.update(entity_pages(batch, options.public_base, language=language, titles=titles))
         if options.shapes:
-            from oxie_linked_data.validation import validate_shacl
+            from markdown_ld.validation import validate_shacl
             shapes = options.shapes.resolve()
             report = validate_shacl(triples, shapes.read_text(encoding='utf-8'),
                                     base_iri=shapes.as_uri(), source=str(options.shapes))

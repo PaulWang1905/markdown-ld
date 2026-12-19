@@ -1,7 +1,7 @@
 '''Namespace resolution checks, with no Markdown, YAML, or network access.'''
 import unittest
 
-from oxie_linked_data import (
+from markdown_ld import (
     LabelCandidate, LabelCatalog, LabelKind, NamespaceError, NamespaceMap,
 )
 

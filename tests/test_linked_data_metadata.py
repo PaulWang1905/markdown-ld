@@ -4,10 +4,10 @@ from dataclasses import FrozenInstanceError
 
 import yaml
 
-from oxie_linked_data import LabelCatalog, LabelConflictError, LabelKind, RelationRegistry
-from oxie_linked_data.metadata import MetadataError, load_document_metadata
-from oxie_linked_data.python_markdown import render_mentions
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld import LabelCatalog, LabelConflictError, LabelKind, RelationRegistry
+from markdown_ld.metadata import MetadataError, load_document_metadata
+from markdown_ld.python_markdown import render_mentions
+from markdown_ld.workspace import load_workspace
 
 
 SOURCE = 'garden.md:metadata'

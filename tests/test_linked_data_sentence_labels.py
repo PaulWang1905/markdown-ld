@@ -6,9 +6,9 @@ import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-from oxie_linked_data.labels import LabelCandidate, LabelCatalog, LabelKind
-from oxie_linked_data.namespaces import NamespaceError
-from oxie_linked_data.sentence_labels import SENTENCE_LABEL_PROFILE, select_sentence_label
+from markdown_ld.labels import LabelCandidate, LabelCatalog, LabelKind
+from markdown_ld.namespaces import NamespaceError
+from markdown_ld.sentence_labels import SENTENCE_LABEL_PROFILE, select_sentence_label
 
 
 BASE = 'https://example.org/#'
@@ -262,8 +262,8 @@ class TestSentenceLabelInputs(unittest.TestCase):
         code = f'''
 import sys
 sys.path.insert(0, {str(root)!r})
-from oxie_linked_data.labels import LabelCandidate, LabelCatalog, LabelKind
-from oxie_linked_data.sentence_labels import select_sentence_label
+from markdown_ld.labels import LabelCandidate, LabelCatalog, LabelKind
+from markdown_ld.sentence_labels import select_sentence_label
 iri = {IRI!r}
 catalog = LabelCatalog([LabelCandidate(iri, 'Dr. Felix', 'en', LabelKind.TITLE, 'cats.md')])
 choice = select_sentence_label(iri, ':felix', labels=catalog, language='en')
@@ -280,7 +280,7 @@ for name in ('oxie', 'markdown', 'yaml', 'rdflib', 'pymdownx'):
 
 class TestSentenceLabelIntegration(unittest.TestCase):
     def setUp(self):
-        from oxie_linked_data.workspace import load_workspace
+        from markdown_ld.workspace import load_workspace
         self.workspace = load_workspace('''version: 1
 language: en
 prefixes: {"": "https://example.org/#", ont: "https://example.org/vocab#"}
@@ -290,7 +290,7 @@ sentence_triples:
 ''', source='workspace.yaml')
 
     def document(self, title='Felix', source='later.md', extra=''):
-        from oxie_linked_data.metadata import load_document_metadata
+        from markdown_ld.metadata import load_document_metadata
         return load_document_metadata(f'''Title: "{title}"
 LinkedData:
   version: 1
@@ -298,8 +298,8 @@ LinkedData:
 {extra}''', source=source, workspace=self.workspace)
 
     def test_later_document_titles_work_in_either_collection_order(self):
-        from oxie_linked_data.collection import collect_labels
-        from oxie_linked_data.metadata import load_document_metadata
+        from markdown_ld.collection import collect_labels
+        from markdown_ld.metadata import load_document_metadata
         early = load_document_metadata('LinkedData: {version: 1}', source='early.md', workspace=self.workspace)
         later = self.document()
         for order in ((early, later), (later, early)):
@@ -310,8 +310,8 @@ LinkedData:
                 self.assertEqual(result.selection.sources, (later.title_label.source,))
 
     def test_later_authored_link_can_supply_a_safe_occurrence_label(self):
-        from oxie_linked_data.collection import collect_labels
-        from oxie_linked_data.python_markdown_labels import collect_link_labels
+        from markdown_ld.collection import collect_labels
+        from markdown_ld.python_markdown_labels import collect_link_labels
         learned = collect_link_labels('[**Felix**](:felix)', self.workspace.namespaces,
                                       source='later.md', language='en')
         labels = collect_labels(workspace=self.workspace, occurrence_labels=learned.labels)
@@ -320,8 +320,8 @@ LinkedData:
         self.assertEqual(result.selection.sources, (learned.labels[0].source,))
 
     def test_later_abbreviated_link_label_is_retained_for_review_but_not_substituted(self):
-        from oxie_linked_data.collection import collect_labels
-        from oxie_linked_data.python_markdown_labels import collect_link_labels
+        from markdown_ld.collection import collect_labels
+        from markdown_ld.python_markdown_labels import collect_link_labels
         learned = collect_link_labels('[Dr. Felix](:felix)', self.workspace.namespaces,
                                       source='later.md', language='en')
         labels = collect_labels(workspace=self.workspace, occurrence_labels=learned.labels)
@@ -331,7 +331,7 @@ LinkedData:
         self.assertEqual(result.diagnostic.code, 'unsupported_sentence_label')
 
     def test_rebuilding_after_add_rename_remove_does_not_reuse_old_display_text(self):
-        from oxie_linked_data.collection import collect_labels
+        from markdown_ld.collection import collect_labels
         cases = [((), ':felix'), ((self.document(),), 'Felix'),
                  ((self.document('Félix'),), 'Félix'), ((self.document('Dr. Felix'),), ':felix'),
                  ((), ':felix')]
@@ -342,7 +342,7 @@ LinkedData:
                 self.assertEqual((result.iri, result.text), (IRI, expected))
 
     def test_rebound_namespace_uses_its_own_entity_label(self):
-        from oxie_linked_data.collection import collect_labels
+        from markdown_ld.collection import collect_labels
         original = self.document()
         rebound = self.document('Another cat', 'other.md', '  prefixes: {"": "https://other.example/#"}\n')
         labels = collect_labels((original, rebound), workspace=self.workspace)
@@ -353,9 +353,9 @@ LinkedData:
                 self.assertEqual((result.iri, result.text), (iri, expected))
 
     def test_assertion_identity_and_provenance_survive_safe_unsafe_and_missing_labels(self):
-        from oxie_linked_data.analysis import analyze_statements
-        from oxie_linked_data.compiler import DocumentInput
-        from oxie_linked_data.statements import IriTriple
+        from markdown_ld.analysis import analyze_statements
+        from markdown_ld.compiler import DocumentInput
+        from markdown_ld.statements import IriTriple
         header = 'LinkedData: {version: 1, sentence_triples: {mode: registered_phrases}}'
         result = analyze_statements(DocumentInput('early.md', ':felix is in :garden.', header),
                                     workspace=self.workspace)
@@ -372,9 +372,9 @@ LinkedData:
                 self.assertEqual(result.candidates[0].segment.parts[0].text, ':felix')
 
     def test_plain_and_marked_predicate_wording_is_never_drawn_from_display_labels(self):
-        from oxie_linked_data.analysis import analyze_statements
-        from oxie_linked_data.compiler import DocumentInput
-        from oxie_linked_data.collection import collect_labels
+        from markdown_ld.analysis import analyze_statements
+        from markdown_ld.compiler import DocumentInput
+        from markdown_ld.collection import collect_labels
         header = '''LinkedData:
   version: 1
   terms:
@@ -392,7 +392,7 @@ LinkedData:
                 self.assertEqual(result.candidates[0].segment.parts[0].text, ':felix')
 
     def test_general_reference_rendering_keeps_its_broader_label_policy(self):
-        from oxie_linked_data.python_markdown import render_mentions
+        from markdown_ld.python_markdown import render_mentions
         labels = LabelCatalog([candidate('Dr. Felix')])
         limited = select_sentence_label(IRI, ':felix', labels=labels, language='en')
         rendered = render_mentions(':felix and [the cat](:felix).', self.workspace.namespaces,
@@ -402,9 +402,9 @@ LinkedData:
         self.assertIn('>the cat</a>', rendered.html)
 
     def test_safe_shared_label_does_not_repair_unsupported_authored_sentence_text(self):
-        from oxie_linked_data.analysis import StatementAnalysisError, analyze_statements
-        from oxie_linked_data.compiler import DocumentInput
-        from oxie_linked_data.collection import collect_labels
+        from markdown_ld.analysis import StatementAnalysisError, analyze_statements
+        from markdown_ld.compiler import DocumentInput
+        from markdown_ld.collection import collect_labels
         header = '''LinkedData:
   version: 1
   terms:

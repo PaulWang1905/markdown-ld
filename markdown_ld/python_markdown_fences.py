@@ -1,7 +1,35 @@
 '''Protect fenced examples left over after the selected Markdown preprocessors.'''
 import re
+from copy import deepcopy
 from hashlib import sha256
 from html import escape
+from pathlib import PurePath
+from traceback import extract_tb
+
+
+class MarkdownFootnoteError(ValueError):
+    '''Python-Markdown's footnotes extension cannot render this footnote layout.'''
+
+
+def convert_markdown(converter, text, source=None):
+    '''Convert with Python-Markdown, reporting its footnote failure as invalid input.
+
+    Python-Markdown's footnotes extension parses each footnote while iterating
+    over the footnote table, so a definition nested in another footnote's text
+    that is followed by more footnotes raises ``RuntimeError`` mid-iteration.
+    Stock Python-Markdown fails the same way, so the layout is refused rather
+    than rendered. Any other ``RuntimeError`` propagates unchanged.
+    '''
+    try:
+        return converter.convert(text)
+    except RuntimeError as error:
+        frames = extract_tb(error.__traceback__)
+        if not any(PurePath(frame.filename).parts[-3:] == ('markdown', 'extensions', 'footnotes.py')
+                   for frame in frames):
+            raise
+        prefix = f'{source}: ' if source else ''
+        raise MarkdownFootnoteError(prefix + 'a footnote definition inside the text of another footnote is '
+                                    'unsupported; move it to the end of the document') from error
 
 
 def visible_fences(body, candidates, offsets, extensions, configs, *, source=None):
@@ -9,7 +37,7 @@ def visible_fences(body, candidates, offsets, extensions, configs, *, source=Non
     import markdown
     from markdown.treeprocessors import Treeprocessor
 
-    prefix = 'OxieldFence' + sha256(body.encode()).hexdigest() + 'X'
+    prefix = 'MarkdownLdFence' + sha256(body.encode()).hexdigest() + 'X'
     chunks = []
     previous = 0
     markers = {}
@@ -48,7 +76,7 @@ def visible_fences(body, candidates, offsets, extensions, configs, *, source=Non
                     for marker in pattern.findall(value or ''):
                         first = markers[marker]
                         if source and (not eligible or node.tag not in ('p', 'li')):
-                            raise ValueError(f'{source}:{first + 1}: unsupported oxie-rdf fence container')
+                            raise ValueError(f'{source}:{first + 1}: unsupported markdown-ld fence container')
                         visible.add(first)
                 for child in node:
                     visit(child, eligible)
@@ -56,9 +84,10 @@ def visible_fences(body, candidates, offsets, extensions, configs, *, source=Non
 
     profile = [name for name in extensions if name not in (
         'meta', 'markdown.extensions.meta', 'markdown.extensions.meta:MetaExtension')]
-    converter = markdown.Markdown(extensions=profile, extension_configs=configs or {})
+    # Extensions may keep or change their configuration; never share the caller's.
+    converter = markdown.Markdown(extensions=profile, extension_configs=deepcopy(configs) if configs else {})
     converter.treeprocessors.register(Inspect(converter), 'linked_data_fence_context', -20)
-    converter.convert(''.join(chunks))
+    convert_markdown(converter, ''.join(chunks), source)
     return visible
 
 

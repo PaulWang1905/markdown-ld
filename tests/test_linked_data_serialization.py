@@ -5,11 +5,11 @@ import sys
 import unittest
 from pathlib import Path
 
-from oxie_linked_data.compiler import DocumentInput
-from oxie_linked_data.markdown_output import compile_markdown
-from oxie_linked_data.serialization import serialize_turtle
-from oxie_linked_data.statements import AssertionOccurrence, IriTriple
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld.compiler import DocumentInput
+from markdown_ld.markdown_output import compile_markdown
+from markdown_ld.serialization import serialize_turtle
+from markdown_ld.statements import AssertionOccurrence, IriTriple
+from markdown_ld.workspace import load_workspace
 
 
 BASE = 'https://example.org/#'
@@ -120,8 +120,8 @@ sentence_triples:
         root = Path(__file__).resolve().parents[1]
         script = f'''import sys
 sys.path.insert(0, {str(root)!r})
-from oxie_linked_data.serialization import serialize_turtle
-from oxie_linked_data.statements import IriTriple
+from markdown_ld.serialization import serialize_turtle
+from markdown_ld.statements import IriTriple
 assert serialize_turtle([IriTriple('https://example.org/s', 'https://example.org/p', 'https://example.org/o')])
 for name in ('markdown', 'yaml', 'rdflib', 'oxie', 'pymdownx'):
     assert not any(item == name or item.startswith(name + '.') for item in sys.modules), name

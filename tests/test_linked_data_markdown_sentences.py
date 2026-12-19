@@ -10,17 +10,17 @@ from unittest.mock import patch
 import markdown
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data import NamespaceMap, RelationDefinition, RelationRegistry
-from oxie_linked_data.compiler import CompilationError, DocumentInput, compile_references
-from oxie_linked_data.python_markdown import MarkdownLinkError, render_mentions
-from oxie_linked_data.python_markdown_bare import MarkdownBareError
-from oxie_linked_data.python_markdown_sentences import (
+from markdown_ld import NamespaceMap, RelationDefinition, RelationRegistry
+from markdown_ld.compiler import CompilationError, DocumentInput, compile_references
+from markdown_ld.python_markdown import MarkdownLinkError, render_mentions
+from markdown_ld.python_markdown_bare import MarkdownBareError
+from markdown_ld.python_markdown_sentences import (
     SentenceProjectionError, project_sentence_inputs,
 )
-from oxie_linked_data.sentences import (
+from markdown_ld.sentences import (
     ReferenceOrigin, SentenceError, SentenceReference, UnsupportedInline, match_sentence,
 )
-from oxie_linked_data.statements import IriTriple
+from markdown_ld.statements import IriTriple
 
 
 BASE = 'https://example.org/#'
@@ -140,7 +140,7 @@ class TestMarkdownSentenceProjection(unittest.TestCase):
         self.assertEqual(references(result)[0].iri, iri)
 
     def test_bare_spelling_does_not_depend_on_rendered_span_text(self):
-        from oxie_linked_data.labels import LabelCatalog
+        from markdown_ld.labels import LabelCatalog
         original = LabelCatalog.resolve
 
         def altered(catalog, *args, **kwargs):
@@ -502,7 +502,7 @@ class TestProjectionConfiguration(unittest.TestCase):
         code = f'''
 import sys
 sys.path.insert(0, {str(root)!r})
-import oxie_linked_data.python_markdown_sentences
+import markdown_ld.python_markdown_sentences
 for name in ('oxie', 'markdown', 'yaml', 'rdflib', 'pymdownx'):
     assert not any(module == name or module.startswith(name + '.') for module in sys.modules), name
 '''

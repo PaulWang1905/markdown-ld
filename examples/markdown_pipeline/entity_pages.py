@@ -6,8 +6,8 @@ from html import escape
 from pathlib import PurePosixPath
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from oxie_linked_data.markdown_output import Backlink
-from oxie_linked_data.serialization import serialize_turtle
+from markdown_ld.markdown_output import Backlink
+from markdown_ld.serialization import serialize_turtle
 
 
 def entity_pages(batch, page_directory, *, language=None, titles=None):

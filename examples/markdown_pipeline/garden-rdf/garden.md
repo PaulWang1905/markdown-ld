@@ -17,7 +17,7 @@ LinkedData:
 
 There is a [cat](:felix) in the [garden](:garden).
 
-```oxie-rdf
+```markdown-ld
 :felix a ont:Cat ;
        rdfs:label "Felix"@en ;
        ont:locatedIn :garden .

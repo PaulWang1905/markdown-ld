@@ -4,8 +4,8 @@ from dataclasses import FrozenInstanceError
 
 import yaml
 
-from oxie_linked_data import LabelCatalog, LabelKind, RelationRegistry
-from oxie_linked_data.workspace import WorkspaceError, load_workspace
+from markdown_ld import LabelCatalog, LabelKind, RelationRegistry
+from markdown_ld.workspace import WorkspaceError, load_workspace
 
 
 SOURCE = 'linked-data/workspace.yaml'

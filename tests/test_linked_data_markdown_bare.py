@@ -5,8 +5,8 @@ from html.parser import HTMLParser
 import markdown
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data import LabelCandidate, LabelCatalog, LabelKind, NamespaceMap
-from oxie_linked_data.python_markdown_bare import MarkdownBareError, render_bare_mentions
+from markdown_ld import LabelCandidate, LabelCatalog, LabelKind, NamespaceMap
+from markdown_ld.python_markdown_bare import MarkdownBareError, render_bare_mentions
 
 
 BASE = 'https://example.org/#'

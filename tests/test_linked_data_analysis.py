@@ -10,18 +10,18 @@ from unittest.mock import patch
 import markdown
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data.analysis import (
+from markdown_ld.analysis import (
     StatementAnalysisError, StatementDiagnostic, analyze_statements,
 )
-from oxie_linked_data.compiler import CompilationError, DocumentInput, compile_references
-from oxie_linked_data.metadata import MetadataError, PrefixOverride, load_document_metadata
-from oxie_linked_data.python_markdown import LinkDiagnostic, MarkdownLinkError
-from oxie_linked_data.python_markdown_bare import BareDiagnostic, MarkdownBareError
-from oxie_linked_data.python_markdown_sentences import SentenceProjectionError
-from oxie_linked_data.segmentation import SEGMENTATION_PROFILE, InlinePosition, SegmentationError
-from oxie_linked_data.sentences import SentenceError
-from oxie_linked_data.statements import IriTriple
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld.compiler import CompilationError, DocumentInput, compile_references
+from markdown_ld.metadata import MetadataError, PrefixOverride, load_document_metadata
+from markdown_ld.python_markdown import LinkDiagnostic, MarkdownLinkError
+from markdown_ld.python_markdown_bare import BareDiagnostic, MarkdownBareError
+from markdown_ld.python_markdown_sentences import SentenceProjectionError
+from markdown_ld.segmentation import SEGMENTATION_PROFILE, InlinePosition, SegmentationError
+from markdown_ld.sentences import SentenceError
+from markdown_ld.statements import IriTriple
+from markdown_ld.workspace import load_workspace
 
 
 BASE = 'https://example.org/#'
@@ -153,7 +153,7 @@ class TestAnalysisActivationAndContexts(unittest.TestCase):
     def test_ordinary_documents_skip_projection_even_with_workspace_rules(self):
         for metadata in (None, 'Title: Ordinary', ''):
             with self.subTest(metadata=metadata):
-                with patch('oxie_linked_data.analysis.project_sentence_inputs') as project:
+                with patch('markdown_ld.analysis.project_sentence_inputs') as project:
                     result = analyze(MARKED, metadata=metadata, workspace=workspace())
                 project.assert_not_called()
                 self.assertIsNone(result.metadata)
@@ -214,7 +214,7 @@ class TestAnalysisActivationAndContexts(unittest.TestCase):
         for text, context in (('# ' + MARKED, 'heading'), ('> - ' + MARKED, 'blockquote'),
                               ('| Claim |\n| --- |\n| ' + MARKED + ' |', 'table_cell')):
             with self.subTest(context=context):
-                with patch('oxie_linked_data.analysis.segment_sentences') as segment:
+                with patch('markdown_ld.analysis.segment_sentences') as segment:
                     with self.assertRaisesRegex(StatementAnalysisError, context):
                         analyze(text)
                 segment.assert_not_called()
@@ -350,9 +350,9 @@ class TestAnalysisFailures(unittest.TestCase):
         self.assertIn('not registered', str(error))
 
     def test_late_marked_failure_returns_no_partially_analyzed_document(self):
-        from oxie_linked_data.sentences import match_sentence
+        from markdown_ld.sentences import match_sentence
         returned = []
-        with patch('oxie_linked_data.analysis.match_sentence', wraps=match_sentence) as matcher:
+        with patch('markdown_ld.analysis.match_sentence', wraps=match_sentence) as matcher:
             with self.assertRaises(StatementAnalysisError):
                 returned.append(analyze(BARE + '\n\n' + MARKED + ' Ask Dr. Lee.'))
         self.assertEqual(matcher.call_count, 1)
@@ -388,7 +388,7 @@ class TestAnalysisFailures(unittest.TestCase):
                        HEADER.replace('mode: registered_phrases', 'mode: automatic'),
                        HEADER.replace('[is in, is located in]', '[]')):
             with self.subTest(header=header):
-                with patch('oxie_linked_data.analysis.project_sentence_inputs') as project:
+                with patch('markdown_ld.analysis.project_sentence_inputs') as project:
                     with self.assertRaises(MetadataError) as caught:
                         analyze(metadata=header)
                 project.assert_not_called()
@@ -478,22 +478,22 @@ class TestAnalysisWorkspaceAndIsolation(unittest.TestCase):
             inputs.append(text)
             return original_convert(converter, text)
 
-        with patch('oxie_linked_data.analysis.load_document_metadata', wraps=load_document_metadata) as loader:
+        with patch('markdown_ld.analysis.load_document_metadata', wraps=load_document_metadata) as loader:
             with patch.object(markdown.Markdown, 'convert', capture):
                 analyze(MARKED)
         self.assertEqual(loader.call_count, 1)
         self.assertEqual(inputs, [MARKED])
 
     def test_extension_generator_is_consumed_once_and_nested_settings_are_captured_early(self):
-        from oxie_linked_data.python_markdown_sentences import project_sentence_inputs
+        from markdown_ld.python_markdown_sentences import project_sentence_inputs
         settings = {'unused': {'values': ['original']}}
 
         def mutate_after_snapshot(*args, **kwargs):
             settings['unused']['values'].append('later')
             return load_document_metadata(*args, **kwargs)
 
-        with patch('oxie_linked_data.analysis.load_document_metadata', mutate_after_snapshot):
-            with patch('oxie_linked_data.analysis.project_sentence_inputs', wraps=project_sentence_inputs) as project:
+        with patch('markdown_ld.analysis.load_document_metadata', mutate_after_snapshot):
+            with patch('markdown_ld.analysis.project_sentence_inputs', wraps=project_sentence_inputs) as project:
                 result = analyze(extensions=iter(DEFAULT_MARKDOWN_EXTENSIONS), extension_configs=settings)
         self.assertEqual(result.assertions[0].triple, TRIPLE)
         self.assertEqual(project.call_args.kwargs['extension_configs'], {'unused': {'values': ['original']}})
@@ -531,8 +531,8 @@ class TestAnalysisWorkspaceAndIsolation(unittest.TestCase):
         code = f'''
 import sys
 sys.path.insert(0, {str(root)!r})
-from oxie_linked_data.analysis import analyze_statements
-from oxie_linked_data.compiler import DocumentInput
+from markdown_ld.analysis import analyze_statements
+from markdown_ld.compiler import DocumentInput
 result = analyze_statements(DocumentInput('plain.md', 'ordinary :felix'))
 assert result.projection is None
 assert result.assertions == ()

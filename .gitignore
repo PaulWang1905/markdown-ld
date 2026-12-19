@@ -16,3 +16,5 @@ dist/
 !/examples/markdown_pipeline/build_oxie.py
 !/examples/markdown_pipeline/basic/
 !/examples/markdown_pipeline/garden-rdf/
+
+dev_notes/

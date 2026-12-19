@@ -11,12 +11,12 @@ from markdown.inlinepatterns import HtmlInlineProcessor
 from markdown.extensions.md_in_html import MarkdownInHtmlProcessor
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data import LabelCandidate, LabelCatalog, LabelKind, NamespaceMap
-from oxie_linked_data.collection import collect_labels
-from oxie_linked_data.metadata import load_document_metadata
-from oxie_linked_data.python_markdown import LinkDiagnostic, MarkdownLinkError, render_mentions
-from oxie_linked_data.python_markdown_labels import collect_link_labels
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld import LabelCandidate, LabelCatalog, LabelKind, NamespaceMap
+from markdown_ld.collection import collect_labels
+from markdown_ld.metadata import load_document_metadata
+from markdown_ld.python_markdown import LinkDiagnostic, MarkdownLinkError, render_mentions
+from markdown_ld.python_markdown_labels import collect_link_labels
+from markdown_ld.workspace import load_workspace
 
 
 BASE = 'https://example.org/#'

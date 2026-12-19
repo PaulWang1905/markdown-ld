@@ -41,7 +41,7 @@ class SourceMention:
 
     @property
     def anchor(self) -> str:
-        return f'oxield-mention-{self.mention.ordinal}'
+        return f'markdown-ld-mention-{self.mention.ordinal}'
 
 
 @dataclass(frozen=True)

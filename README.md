@@ -1,40 +1,37 @@
-# Oxield
+# Markdown-LD
 
-Oxield is a Python library that compiles annotated Markdown and optional shared
-definitions into ordinary Markdown and structured linked-data assertions. A
-regular Markdown consumer, including Oxie, can render the prepared documents.
-An HTML rendering API is also available.
+Markdown-LD is a Python library that compiles annotated Markdown and optional
+shared definitions into ordinary Markdown and structured linked-data
+assertions. Any regular Markdown renderer or static site generator can display
+the prepared documents. An HTML rendering API is also available.
 
 For example, `:felix is in :garden.` can become `Felix is in the garden.`
 and produce a location triple when the identifiers, display labels, and relation
 phrase are configured. Entity mentions alone do not create a relationship.
 
-Oxield is experimental. The supported syntax and API limits are described below.
+Markdown-LD is experimental. The supported syntax and API limits are described below.
 
-## Install from source
-
-From the repository root:
+## Install
 
 ```bash
-uv sync
+python -m pip install markdown-ld
 ```
 
-Run Python scripts in this environment with `uv run python your_script.py`.
-Alternatively, install the checkout into an existing Python environment with
-`python -m pip install .`.
+The import package is `markdown_ld`. Markdown-LD requires Python 3.9 or newer
+and depends on Python-Markdown, PyYAML and markdown-it-py. Optional extras add
+these features:
 
-The distribution is named `oxield` and the Python import package is
-`oxie_linked_data`. The package declares Python 3.9 or newer and depends on
-Python-Markdown, PyYAML and markdown-it-py.
-For authored Turtle fences and named datasets containing blank nodes, install
-the RDF extra with `python -m pip install '.[rdf]'`. It supplies PyOxigraph
-for parsing Turtle and RDFLib for canonicalizing blank nodes across named
-graphs. Install `.[markdown]` for the expanded Markdown profile or `.[shacl]`
-for offline graph validation. The development environment includes all three extras.
+| Extra | Installs | Needed for |
+| --- | --- | --- |
+| `rdf` | PyOxigraph | Turtle in `markdown-ld` fences |
+| `markdown` | PyMdown Extensions | The `portable-markdown-v2` output profile |
+| `shacl` | pySHACL, RDFLib and PyOxigraph | `validate_shacl` |
+
+Install all three with `python -m pip install 'markdown-ld[rdf,markdown,shacl]'`.
 
 ## Compile Markdown and linked data
 
-Start `uv run python` in the checkout and paste the example below. The later
+Start an interactive Python session and paste the example below. The later
 Python examples use the same session.
 
 A workspace defines namespaces, shared display labels, and the relation phrases
@@ -42,9 +39,9 @@ that may assert a triple. A document enables linked data in its header. Matching
 marked predicate links also requires a sentence mode.
 
 ```python
-from oxie_linked_data.compiler import DocumentInput
-from oxie_linked_data.markdown_output import compile_markdown
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld.compiler import DocumentInput
+from markdown_ld.markdown_output import compile_markdown
+from markdown_ld.workspace import load_workspace
 
 workspace = load_workspace('''version: 1
 language: en
@@ -78,7 +75,7 @@ garden” are display labels. The expanded IRIs identify the resources.
 
 `DocumentInput` takes a source identifier, Markdown body, optional raw YAML
 header string, and optional public `canonical_iri`. Your application reads files and separates the header from the
-body. Oxield processes the supplied strings and returns results without reading
+body. Markdown-LD processes the supplied strings and returns results without reading
 or writing files. A workspace on its own does not enable document semantics.
 
 Each compiled document contains prepared `markdown`, a separate `metadata`
@@ -135,7 +132,7 @@ The compiler keeps individual occurrences as well as the facts they express.
 the assertions from the batch above:
 
 ```python
-from oxie_linked_data.serialization import serialize_turtle
+from markdown_ld.serialization import serialize_turtle
 
 turtle = serialize_turtle(item.triple for item in batch.assertions)
 assert turtle == (
@@ -157,12 +154,12 @@ The following example uses the RDF extra. Its four authored triples and two
 entity mentions make the six-triple garden graph.
 
 ```python
-from oxie_linked_data.serialization import document_graph, serialize_dataset, serialize_jsonld
+from markdown_ld.serialization import document_graph, serialize_dataset, serialize_jsonld
 
 garden = DocumentInput(
     'garden.md',
     'There is a [cat](:felix) in the [garden](:garden).\n\n'
-    '```oxie-rdf\n'
+    '```markdown-ld\n'
     ':felix a ont:Cat ; ont:locatedIn :garden ; '
     '<http://www.w3.org/2000/01/rdf-schema#label> "Felix"@en .\n'
     ':garden a ont:Place .\n```',
@@ -172,13 +169,13 @@ garden = DocumentInput(
 article = compile_markdown([garden], workspace=workspace).documents[0]
 graph = document_graph(article)
 assert (len(article.assertions), len(graph.assertions), len(graph.mentions)) == (4, 4, 2)
-assert 'oxie-rdf' not in article.markdown
+assert 'markdown-ld' not in article.markdown
 garden_jsonld = serialize_jsonld(graph.triples)
 garden_turtle = serialize_turtle(graph.triples)
 dataset_jsonld = serialize_dataset([graph])
 ```
 
-Each `oxie-rdf` fence starts with its document's namespace bindings and public
+Each `markdown-ld` fence starts with its document's namespace bindings and public
 base IRI. A fence can also declare its own Turtle base or prefixes. Relative
 IRIs require a base. The parser uses the supplied text offline. Language tags,
 typed literals, numeric lexical forms, lists and fence-scoped blank nodes
@@ -194,8 +191,11 @@ after parsing. Each distinct entity referenced in the prose gets a
 sentence supplies the relationship and has its own source occurrence.
 `serialize_dataset` puts authored facts in `#assertions`, generated edges in
 `#mentions`, and their `prov:wasDerivedFrom` statements in the default graph.
-It assembles blank nodes in document scope before assigning canonical dataset
-labels. All JSON-LD output uses expanded identifiers and needs no remote context.
+It scopes blank nodes to their document, then labels them from the
+surrounding graph structure, so the output does not depend on authored labels,
+fence order or document order. A blank-node structure too symmetric for a
+bounded search still gets valid, distinct labels, which may then follow input
+order. All JSON-LD output uses expanded identifiers and needs no remote context.
 
 ## Markdown output profile
 
@@ -225,12 +225,14 @@ loader's rejection. These are explicit export
 limits, not new restrictions on the existing HTML APIs. Documents without
 LinkedData activation pass through unchanged.
 
-With `.[markdown]` installed, select `portable-markdown-v2` to use nested list
+With the `markdown` extra installed, select `portable-markdown-v2` to use nested list
 continuations, triple emphasis, strikethrough, inline and display math, terminal
 footnote definitions, multiline reference titles and link roles in a lowercase
 `class=` attribute. Math and code keep their authored text. Footnote definitions
-go after the main text so occurrence ranges stay in reading order. The same
-source-range and rendering checks apply to both profiles.
+go after the main text so occurrence ranges stay in reading order. A footnote
+defined inside another footnote's text raises `MarkdownFootnoteError`, because
+Python-Markdown cannot render it. The same source-range and rendering checks
+apply to both profiles.
 
 ```python
 marked_up = DocumentInput('note.md', '~~:felix~~ and $:garden$.', document.metadata)
@@ -247,7 +249,7 @@ The example below expresses the same fact both ways. The document graph has
 one authored fact, and an editor can still take its reader to either sentence.
 
 ```python
-from oxie_linked_data.serialization import document_graph
+from markdown_ld.serialization import document_graph
 
 first = ':felix is in :garden.'
 second = '[Felix](:felix) [is in](ont:locatedIn){.predicate} :garden.'
@@ -281,7 +283,8 @@ For an explicitly annotated sentence, put `#resting` or `id="resting"` beside
 `about`, `property` and `resource`. The occurrence exposes `authored_anchor`.
 Backlinks prefer that ID, so inserting an earlier mention leaves the public
 address intact. Generated occurrence IDs count within one compilation. Each
-authored ID must be unique in its document. For a Markdown-based host, publish
+authored ID must be unique in its document; a repeated ID raises
+`rendering.AnchorError`. For a Markdown-based host, publish
 `page.markdown_with_anchors()` to include fragment targets in the prepared
 article. The method checks that each generated target survives rendering.
 
@@ -302,15 +305,19 @@ Documents with linked data disabled pass through with `provenance=None`.
 
 ## Validate the asserted graph
 
-Install `.[shacl]` and pass Turtle shapes directly to `validate_shacl`.
-The example checks that Felix has at least one location. A failed constraint
-returns `conforms=False` with a human-readable report and a Turtle report.
-Malformed shapes raise `ValueError`. Supply `base_iri` when the shapes use
+With the `shacl` extra installed, pass Turtle shapes directly to
+`validate_shacl`. The example checks that Felix has at least one location.
+A failed constraint returns `conforms=False` with a human-readable report and
+a Turtle report. The Turtle report is identical across runs; the order of
+results in the readable report can vary.
+Malformed shapes raise `ValueError`. pySHACL also writes their details to
+stderr; set `logging.getLogger('pyshacl-validate').disabled = True` to
+silence it. Supply `base_iri` when the shapes use
 relative IRIs. This adapter uses local SHACL Core shapes and disables imports,
 inference and executable extensions. [W3C SHACL Core](https://www.w3.org/TR/shacl/#core-components)
 
 ```python
-from oxie_linked_data.validation import validate_shacl
+from markdown_ld.validation import validate_shacl
 
 shapes = '''@prefix sh: <http://www.w3.org/ns/shacl#> .
 <urn:location-check> a sh:NodeShape ; sh:targetNode <https://example.org/#felix> ;
@@ -320,39 +327,13 @@ assert report.conforms and 'ValidationReport' in report.turtle
 assert not validate_shacl([], shapes).conforms
 ```
 
-## Publish entity pages
-
-The example host publishes a catalogue and one page per named entity mentioned
-in prose or used as the subject or object of an assertion. The page lists
-each occurrence, including repeated mentions. Statements from a Turtle fence
-link to the article and show the authored line number. The article Markdown,
-catalogue and graph files are built together. A failing shapes check leaves
-the previous publication available.
-
-```bash
-.venv/bin/python examples/markdown_pipeline/run.py --suite garden-rdf \
-  --public-base https://example.org/page/ --entity-pages \
-  --shapes examples/markdown_pipeline/garden-rdf/shapes.ttl
-```
-
-With a sibling Oxie checkout installed, run the site builder using its Python
-environment and an empty destination directory. Open
-`garden-site/docs/linked-data/entities/index.html` to follow a backlink into
-the built garden article. [Example host](examples/markdown_pipeline/run.py)
-
-```bash
-demo=examples/markdown_pipeline/output/garden-rdf
-../oxie/.venv/bin/python examples/markdown_pipeline/build_oxie.py garden-site \
-  "$demo/markdown/garden.md" --linked-data "$demo/linked-data"
-```
-
 ## Render HTML directly
 
 The existing HTML renderer remains available, including caller-selected Markdown
 extensions:
 
 ```python
-from oxie_linked_data.rendering import render_statements
+from markdown_ld.rendering import render_statements
 
 rendered = render_statements(document, workspace=workspace)
 assert rendered.html == '<p><span>Felix</span> is in <span>the garden</span>.</p>'
@@ -365,11 +346,13 @@ declarative clauses such as “Felix is in the garden”, “The garden contains
 Felix” and “In the garden, Felix is resting”, each with its terminal period.
 The three attributes supply all roles. Nested statement annotations, missing
 roles, fragments and multiple sentences raise an error.
-If the wording contains a recognized negation, the explicit attributes still
-assert the triple and the compiler emits an `rdfa_wording` diagnostic. For
-example, marking “Felix is not in the garden.” with a positive location
-property would still publish a positive location. Leave a denial in ordinary
-prose when that positive fact would be wrong.
+If the wording contains a negation word such as *not*, *never*, *no*, *nobody*
+or *nothing*, the explicit attributes still assert the triple and the compiler
+emits an `rdfa_wording` diagnostic. For example, marking “Felix is not in the
+garden.” with a positive location property would still publish a positive
+location. Leave a denial in ordinary prose when that positive fact would be
+wrong. The attributes assert wherever the span appears, including inside a
+block quote, while registered and marked sentences inside a quote never assert.
 
 ```python
 explicit = DocumentInput(
@@ -426,7 +409,7 @@ never Markdown or input to sentence analysis.
 | `analysis.analyze_statements` | Return sentence candidates, assertion occurrences, and diagnostics without HTML. |
 | `rendering.render_statements` | Render one document and return its statement analysis and applied display labels. |
 
-These modules live under `oxie_linked_data`. Rebuild the catalogue from the
+These modules live under `markdown_ld`. Rebuild the catalogue from the
 current inputs after documents change; collection does not retain earlier state.
 Malformed explicit markup and invalid configuration raise errors. Diagnostics
 describe unsupported unmarked input and display fallbacks.
@@ -442,11 +425,11 @@ count both kinds of reference and are not source offsets.
 
 ## Supported syntax and limits
 
-- Sentence extraction supports English `is in`, `is located in`, `proclaimed`,
-  `presented`, `advised`, `co-authored`, `founded`, `assembled`, `signed`,
-  `issued`, `worked at`, `describes`, `was written by` and `was published by`.
-  The film examples also use `is based on`, `was followed by`, `was directed by`,
-  `was edited by`, `features`, `has music by` and `has cinematography by`.
+- Sentence extraction supports the English phrases `advised`, `assembled`,
+  `co-authored`, `describes`, `features`, `founded`, `has cinematography by`,
+  `has music by`, `is based on`, `is in`, `is located in`, `issued`,
+  `presented`, `proclaimed`, `signed`, `was directed by`, `was edited by`,
+  `was followed by`, `was published by`, `was written by` and `worked at`.
   Each phrase requires a configured predicate and a complete `subject relation object.`
   sentence in a paragraph or list item, with semantic references for the subject
   and object. The final ASCII period must immediately follow the object reference
@@ -488,29 +471,61 @@ count both kinds of reference and are not source offsets.
 - Raw HTML disables automatic sentence and bare-reference processing in the
   ordinary HTML renderer. Requesting validated RDFa or occurrence anchors
   requires analyzable markup. The portable Markdown profile rejects raw HTML.
+- Removing a `markdown-ld` fence keeps the surrounding lists, quotes and
+  paragraphs as CommonMark reads them. The compiler checks this, and when a
+  removal would merge or move neighbouring blocks, such as two lists the
+  fence separated, it stops and names the fence. When a fence opens a list
+  item, the item's next line moves onto the marker line; if that line is
+  indented further or is a rule, the compiler asks you to restructure the item.
 
-## File-based examples
+## Development
 
-The source distribution includes the basic and garden RDF examples. Run the basic collection with
-`uv run python examples/markdown_pipeline/run.py` and inspect
-`output/basic/` beside the runner for prepared Markdown, Turtle and provenance.
+From a checkout of the source repository, install the locked development
+environment with [uv](https://docs.astral.sh/uv/) and run the offline tests:
 
-Some local checkouts also contain `--suite playground` for more authoring forms and `--suite articles` for
-four Wikipedia programme notes on *Seven Samurai*, *The Magnificent Seven*,
-*Yojimbo* and *A Fistful of Dollars*. The film example uses RDFLib and
-`articles/catalogue.ttl` to add multilingual titles, typed release dates and
-source records to 34 authored relationships. Its guide in `articles/README.md`
-includes queries for composers and Japanese release dates. Earlier historical
-and fictional collections are in `archive/`.
+```bash
+uv sync --locked
+.venv/bin/python -m unittest discover -s tests
+```
 
-Use `--suite garden-rdf --public-base https://example.org/page/` for the
-six-triple garden article and public Turtle, JSON-LD and named dataset files.
-The example's `build_oxie.py` consumes prepared pages and optional sidecars,
-routes local article links and embeds the per-page JSON-LD in regular Oxie
-HTML. [Garden publication commands](#publish-entity-pages)
+The development environment includes all three extras. To use pip instead,
+run `python -m pip install -e '.[test]'`.
+
+The repository and source distribution include two example collections and
+their runner. Run the basic collection with
+`.venv/bin/python examples/markdown_pipeline/run.py`. It writes prepared
+Markdown, Turtle and provenance to `examples/markdown_pipeline/output/basic/`.
+
+The `garden-rdf` suite builds the six-triple garden article with public
+Turtle, JSON-LD and named dataset files. With `--entity-pages`, it also
+publishes a catalogue and one page per named entity that is mentioned in prose
+or used as the subject or object of an assertion. Each page lists every
+occurrence, including repeated mentions. Statements from a Turtle fence link
+to the article and show the authored line number. The article Markdown,
+catalogue and graph files are built together, and a failing shapes check
+leaves the previous publication in place.
+
+```bash
+.venv/bin/python examples/markdown_pipeline/run.py --suite garden-rdf \
+  --public-base https://example.org/page/ --entity-pages \
+  --shapes examples/markdown_pipeline/garden-rdf/shapes.ttl
+```
+
+`examples/markdown_pipeline/build_oxie.py` shows a downstream host. It builds
+the prepared pages with Oxie, the static site generator Markdown-LD was
+extracted from, routes local article links and embeds each page's JSON-LD.
+Run it with the Python environment of an Oxie checkout and an empty
+destination directory, then open
+`garden-site/docs/linked-data/entities/index.html` to follow a backlink into
+the built garden article:
+
+```bash
+demo=examples/markdown_pipeline/output/garden-rdf
+../oxie/.venv/bin/python examples/markdown_pipeline/build_oxie.py garden-site \
+  "$demo/markdown/garden.md" --linked-data "$demo/linked-data"
+```
 
 ## License
 
-The library uses [Apache-2.0](LICENSE). The four Wikipedia adaptations are
-licensed under CC BY-SA 4.0 and the Wikidata facts are CC0. Each article links
-to its sources and the local film guide lists the example licences.
+Markdown-LD is licensed under the Apache License 2.0. The full text is in the
+`LICENSE` file distributed with the package.

@@ -7,8 +7,8 @@ import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-import oxie_linked_data
-from oxie_linked_data import (
+import markdown_ld
+from markdown_ld import (
     LabelCandidate, LabelCatalog, LabelChoice, LabelConflictError, LabelKind,
 )
 
@@ -129,20 +129,20 @@ class TestLabelCatalog(unittest.TestCase):
 
     def test_library_imports_and_runs_without_oxie_or_third_party_packages(self):
         with tempfile.TemporaryDirectory() as directory:
-            package = Path(oxie_linked_data.__file__).parent
-            shutil.copytree(package, Path(directory) / 'oxie_linked_data')
+            package = Path(markdown_ld.__file__).parent
+            shutil.copytree(package, Path(directory) / 'markdown_ld')
             script = '''
 import sys
 sys.path.insert(0, sys.argv[1])
-from oxie_linked_data import LabelCatalog, NamespaceMap, RelationDefinition, RelationRegistry
-from oxie_linked_data.workspace import load_workspace
-from oxie_linked_data.metadata import DocumentMetadata, load_document_metadata
-from oxie_linked_data.collection import collect_labels
-from oxie_linked_data.compiler import DocumentInput, compile_references
-from oxie_linked_data.python_markdown import render_link_mentions, render_mentions
-from oxie_linked_data.bare import scan_bare_candidates
-from oxie_linked_data.python_markdown_bare import render_bare_mentions
-from oxie_linked_data.python_markdown_labels import collect_link_labels
+from markdown_ld import LabelCatalog, NamespaceMap, RelationDefinition, RelationRegistry
+from markdown_ld.workspace import load_workspace
+from markdown_ld.metadata import DocumentMetadata, load_document_metadata
+from markdown_ld.collection import collect_labels
+from markdown_ld.compiler import DocumentInput, compile_references
+from markdown_ld.python_markdown import render_link_mentions, render_mentions
+from markdown_ld.bare import scan_bare_candidates
+from markdown_ld.python_markdown_bare import render_bare_mentions
+from markdown_ld.python_markdown_labels import collect_link_labels
 iri = NamespaceMap({'': 'https://example.org/#'}).expand(':felix')
 assert iri == 'https://example.org/#felix'
 assert LabelCatalog().resolve(iri, ':felix').text == ':felix'

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from itertools import chain
 from typing import Iterable, Tuple, Union
 
+from .canonical import blank_node_labels
 from .namespaces import _http_iri
 from .rdf_terms import BlankNode, RdfLiteral, RdfTriple
 from .statements import IriTriple
@@ -119,6 +120,32 @@ def document_graph(document, *, iri=None) -> DocumentGraph:
     return DocumentGraph(identity, tuple(mentions), tuple(a.triple for a in document.assertions))
 
 
+def _label_dataset_blank_nodes(graphs):
+    '''Relabel blank nodes across named graphs by structure, keeping each document's scope.
+
+    Equal authored labels in different documents stay distinct, while one
+    document's assertions and mentions graphs share its blank nodes. The new
+    labels do not depend on authored labels, fence order or document order.
+    '''
+    def scoped(term, name):
+        return ('blank', name.rsplit('#', 1)[0], term.identifier) if isinstance(term, BlankNode) else term
+
+    quads = [(name, scoped(t.subject, name), t.predicate, scoped(t.object, name))
+             for name, triples in graphs.items() for t in triples
+             if isinstance(t.subject, BlankNode) or isinstance(t.object, BlankNode)]
+    if not quads:
+        return graphs
+    labels = blank_node_labels(quads, lambda term: isinstance(term, tuple), _term)
+
+    def label(term, name):
+        return BlankNode(labels[scoped(term, name)]) if isinstance(term, BlankNode) else term
+
+    return {name: tuple(RdfTriple(label(t.subject, name), t.predicate, label(t.object, name))
+                        if isinstance(t.subject, BlankNode) or isinstance(t.object, BlankNode) else t
+                        for t in triples)
+            for name, triples in graphs.items()}
+
+
 def serialize_dataset(documents: Iterable[DocumentGraph]) -> str:
     '''Serialize named assertions and mentions with explicit provenance in dataset JSON-LD.'''
     graphs = {}
@@ -130,10 +157,7 @@ def serialize_dataset(documents: Iterable[DocumentGraph]) -> str:
             raise ValueError(f'duplicate canonical document IRI {document.iri!r}')
         graphs[claims] = document.assertions
         graphs[document.iri + '#mentions'] = document.mentions
-    if any(isinstance(t.subject, BlankNode) or isinstance(t.object, BlankNode)
-           for triples in graphs.values() for t in triples):
-        from .rdf_adapter import canonical_dataset_graphs
-        graphs = canonical_dataset_graphs(graphs)
+    graphs = _label_dataset_blank_nodes(graphs)
     nodes = [{'@id': name, '@type': [_ENTITY], _DERIVED: [{'@id': name.rsplit('#', 1)[0]}],
               '@graph': _json_nodes(triples)} for name, triples in sorted(graphs.items())]
     return json.dumps(nodes, ensure_ascii=False, indent=2) + '\n'

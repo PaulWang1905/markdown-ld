@@ -8,14 +8,14 @@ import markdown
 from markdown.extensions import Extension
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data import LabelConflictError
-from oxie_linked_data.compiler import CompilationError, DocumentInput, compile_references
-from oxie_linked_data.metadata import MetadataError, PrefixOverride
-from oxie_linked_data.python_markdown import LinkDiagnostic, MarkdownLinkError
-from oxie_linked_data.python_markdown_bare import BareDiagnostic, MarkdownBareError
-from oxie_linked_data.python_markdown_labels import LabelDiagnostic
-from oxie_linked_data.workspace import load_workspace
-import oxie_linked_data.compiler as compiler
+from markdown_ld import LabelConflictError
+from markdown_ld.compiler import CompilationError, DocumentInput, compile_references
+from markdown_ld.metadata import MetadataError, PrefixOverride
+from markdown_ld.python_markdown import LinkDiagnostic, MarkdownLinkError
+from markdown_ld.python_markdown_bare import BareDiagnostic, MarkdownBareError
+from markdown_ld.python_markdown_labels import LabelDiagnostic
+from markdown_ld.workspace import load_workspace
+import markdown_ld.compiler as compiler
 
 
 BASE = 'https://example.org/#'

@@ -10,16 +10,16 @@ from unittest.mock import patch
 from markdown.extensions import Extension
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data.analysis import StatementAnalysisError
-from oxie_linked_data.compiler import CompilationError, DocumentInput, compile_references
-from oxie_linked_data.labels import LabelConflictError
-from oxie_linked_data.metadata import MetadataError, PrefixOverride
-from oxie_linked_data.preparation import prepare_catalog
-from oxie_linked_data.python_markdown import LinkDiagnostic, MarkdownLinkError
-from oxie_linked_data.python_markdown_labels import LabelDiagnostic, collect_link_labels
-from oxie_linked_data.rendering import render_statements
-from oxie_linked_data.workspace import load_workspace
-import oxie_linked_data.preparation as preparation
+from markdown_ld.analysis import StatementAnalysisError
+from markdown_ld.compiler import CompilationError, DocumentInput, compile_references
+from markdown_ld.labels import LabelConflictError
+from markdown_ld.metadata import MetadataError, PrefixOverride
+from markdown_ld.preparation import prepare_catalog
+from markdown_ld.python_markdown import LinkDiagnostic, MarkdownLinkError
+from markdown_ld.python_markdown_labels import LabelDiagnostic, collect_link_labels
+from markdown_ld.rendering import render_statements
+from markdown_ld.workspace import load_workspace
+import markdown_ld.preparation as preparation
 
 
 BASE = 'https://example.org/#'
@@ -306,7 +306,7 @@ class TestCatalogPreparation(unittest.TestCase):
 
     def test_extension_settings_are_isolated_between_collection_calls(self):
         settings = {'example': {'nested': ['original']}}
-        from oxie_linked_data.python_markdown_labels import MarkdownLinkLabels
+        from markdown_ld.python_markdown_labels import MarkdownLinkLabels
         seen = []
         def collect(*args, **kwargs):
             seen.append(list(kwargs['extension_configs']['example']['nested']))
@@ -331,7 +331,7 @@ class TestCatalogPreparation(unittest.TestCase):
     def test_module_import_does_not_require_markdown_yaml_or_oxie(self):
         root = Path(__file__).resolve().parents[1]
         code = ('import sys; sys.path.insert(0, ' + repr(str(root)) + '); '
-                'import oxie_linked_data.preparation; '
+                'import markdown_ld.preparation; '
                 'assert not any(name in sys.modules for name in ("markdown", "yaml", "oxie"))')
         subprocess.run([sys.executable, '-I', '-S', '-B', '-c', code], check=True,
                        capture_output=True, text=True)

@@ -2,11 +2,11 @@
 import itertools
 import unittest
 
-from oxie_linked_data import LabelConflictError
-from oxie_linked_data.collection import collect_labels
-from oxie_linked_data.metadata import load_document_metadata
-from oxie_linked_data.python_markdown import render_mentions
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld import LabelConflictError
+from markdown_ld.collection import collect_labels
+from markdown_ld.metadata import load_document_metadata
+from markdown_ld.python_markdown import render_mentions
+from markdown_ld.workspace import load_workspace
 
 
 BASE = 'https://example.org/entities#'

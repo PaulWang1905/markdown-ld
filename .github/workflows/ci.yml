@@ -12,12 +12,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12']
+        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          allow-prereleases: true
           cache: pip
       - name: Install standalone package and test dependencies
         run: python -m pip install '.[test]'
@@ -28,13 +29,38 @@ jobs:
         run: |
           python - <<'PY'
           import importlib.util
+          import os
+          import re
           from importlib.metadata import version
-          from oxie_linked_data.compiler import DocumentInput
-          from oxie_linked_data.rendering import render_statements
+          from pathlib import Path
+          from markdown_ld.compiler import DocumentInput
+          from markdown_ld.rendering import render_statements
           assert importlib.util.find_spec('oxie') is None
-          assert version('oxield') == '0.1.0a1'
+          pyproject = Path(os.environ['GITHUB_WORKSPACE'], 'pyproject.toml').read_text(encoding='utf-8')
+          assert version('markdown-ld') == re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1)
           assert render_statements(DocumentInput('plain.md', 'Hello.')).html == '<p>Hello.</p>'
           PY
+
+  turtle-conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the pinned W3C RDF 1.1 Turtle tests
+        uses: actions/checkout@v4
+        with:
+          repository: w3c/rdf-tests
+          ref: 5a757a566e106f930935714f77ed818a96070d16
+          path: rdf-tests
+          sparse-checkout: rdf/rdf11/rdf-turtle
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install standalone package and test dependencies
+        run: python -m pip install '.[test]'
+      - name: Run every manifest case through Markdown compilation and both exporters
+        run: |
+          echo "4465b8d2d68769f8102f4c43185892eb5833bf2cf5eeb48831f6637bbc7045aa  rdf-tests/rdf/rdf11/rdf-turtle/manifest.ttl" | sha256sum --check
+          python tests/check_turtle_conformance.py rdf-tests/rdf/rdf11/rdf-turtle/manifest.ttl
 
   distribution:
     runs-on: ubuntu-latest
@@ -45,17 +71,18 @@ jobs:
           python-version: '3.12'
       - name: Build the sdist and its wheel
         run: |
-          python -m pip install build
-          python -m build --outdir "$RUNNER_TEMP/oxield-dist"
+          python -m pip install build twine
+          python -m build --outdir "$RUNNER_TEMP/markdown-ld-dist"
+          python -m twine check --strict "$RUNNER_TEMP"/markdown-ld-dist/*
       - name: Run README examples in both installed environments
         working-directory: ${{ runner.temp }}
         run: |
           python -m venv runtime
-          runtime/bin/python -m pip install oxield-dist/*.whl
+          runtime/bin/python -m pip install markdown-ld-dist/*.whl
           runtime/bin/python -I -c "from importlib.util import find_spec; assert all(find_spec(p) is None for p in ('pyoxigraph', 'rdflib', 'pymdownx', 'pyshacl'))"
           runtime/bin/python -I "$GITHUB_WORKSPACE/tests/check_installed_examples.py"
           python -m venv rdf
-          archive=(oxield-dist/*.tar.gz)
-          rdf/bin/python -m pip install "oxield[rdf,markdown,shacl] @ file://$PWD/${archive[0]}"
+          archive=(markdown-ld-dist/*.tar.gz)
+          rdf/bin/python -m pip install "markdown-ld[rdf,markdown,shacl] @ file://$PWD/${archive[0]}"
           rdf/bin/python -I -c "import pyoxigraph, rdflib, pymdownx, pyshacl"
           rdf/bin/python -I "$GITHUB_WORKSPACE/tests/check_installed_examples.py"

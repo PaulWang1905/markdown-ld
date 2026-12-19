@@ -7,7 +7,7 @@ from xml.etree.ElementTree import Element
 
 from .labels import LabelCatalog, LabelChoice
 from .rdfa import install_rdfa
-from .python_markdown_fences import install_fence_fallback
+from .python_markdown_fences import convert_markdown, install_fence_fallback
 from .namespaces import NamespaceError, NamespaceMap
 from .python_markdown_bare import BareDiagnostic, _install_bare_processors, _raw_html_diagnostic
 
@@ -146,7 +146,7 @@ def render_link_mentions(text: str, namespaces: NamespaceMap, *, source: str,
     converter = markdown.Markdown(extensions=[*extensions, 'attr_list'],
                                   extension_configs=dict(extension_configs or {}))
     state = _install_link_processors(converter, namespaces, source)
-    html = converter.convert(text)
+    html = convert_markdown(converter, text, source)
     return MarkdownLinks(html, tuple(state.mentions.values()), tuple(state.diagnostics))
 
 
@@ -284,7 +284,7 @@ def render_mentions(text: str, namespaces: NamespaceMap, *, source: str,
                                                       item.spelling, item.iri, item.label))
 
     converter.treeprocessors.register(CollectReferences(converter), 'reference_mentions', -3)
-    html = converter.convert(text)
+    html = convert_markdown(converter, text, source)
     if bare.inline_html:
         # Reparse the original snapshot with only link processing. Discard the
         # first pass's records, diagnostics, and substitutions as one unit.

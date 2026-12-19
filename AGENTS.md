@@ -1,9 +1,10 @@
-# Working on oxield
+# Working on markdown-ld
 
 This is a standalone Markdown/linked-data library extracted from Oxie. Keep
 site-generator concepts, templates, CLI scaffolding, and file discovery outside
-the core package. The distribution is `oxield`; imports remain `oxie_linked_data`
-for the initial extraction.
+the core package. The distribution is `markdown-ld` and the import package is
+`markdown_ld`. Before the first release they were `oxield` and `oxie_linked_data`;
+historical notes keep the old names.
 
 - The owner stages and commits. Do not run `git commit`, `git push`, or `git tag`.
 - Work in small, reviewable checkpoints, with relevant tests and updated notes.

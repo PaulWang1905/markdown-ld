@@ -11,19 +11,19 @@ from unittest.mock import patch
 import markdown
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data.analysis import StatementAnalysisError, analyze_statements
-from oxie_linked_data.collection import collect_labels
-from oxie_linked_data.compiler import DocumentInput
-from oxie_linked_data.labels import LabelCandidate, LabelCatalog, LabelConflictError, LabelKind
-from oxie_linked_data.metadata import MetadataError, load_document_metadata
-from oxie_linked_data.python_markdown import MarkdownLinkError
-from oxie_linked_data.python_markdown_bare import MarkdownBareError
-from oxie_linked_data.python_markdown_labels import collect_link_labels
-from oxie_linked_data.python_markdown_sentences import SentenceProjectionError
-from oxie_linked_data.rendering import render_statements
-from oxie_linked_data.segmentation import InlinePosition
-from oxie_linked_data.statements import IriTriple
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld.analysis import StatementAnalysisError, analyze_statements
+from markdown_ld.collection import collect_labels
+from markdown_ld.compiler import DocumentInput
+from markdown_ld.labels import LabelCandidate, LabelCatalog, LabelConflictError, LabelKind
+from markdown_ld.metadata import MetadataError, load_document_metadata
+from markdown_ld.python_markdown import MarkdownLinkError
+from markdown_ld.python_markdown_bare import MarkdownBareError
+from markdown_ld.python_markdown_labels import collect_link_labels
+from markdown_ld.python_markdown_sentences import SentenceProjectionError
+from markdown_ld.rendering import render_statements
+from markdown_ld.segmentation import InlinePosition
+from markdown_ld.statements import IriTriple
+from markdown_ld.workspace import load_workspace
 
 
 BASE = 'https://example.org/#'
@@ -273,7 +273,7 @@ terms:
 class TestStatementRenderingFailures(unittest.TestCase):
     def test_late_marked_failure_prevents_every_display_selection_and_html_return(self):
         returned = []
-        with patch('oxie_linked_data.rendering.select_reference_label') as choose:
+        with patch('markdown_ld.rendering.select_reference_label') as choose:
             with self.assertRaises(StatementAnalysisError):
                 returned.append(render(BARE + '\n\n' + MARKED + ' Ask Dr. Lee.'))
         choose.assert_not_called()
@@ -281,20 +281,20 @@ class TestStatementRenderingFailures(unittest.TestCase):
 
     def test_late_used_ambiguity_prevents_every_display_selection(self):
         header = HEADER.replace('[is in]', '[is in, is located in]') + '      ont:partOf: {phrases: [is in]}\n'
-        with patch('oxie_linked_data.rendering.select_reference_label') as choose:
+        with patch('markdown_ld.rendering.select_reference_label') as choose:
             with self.assertRaisesRegex(StatementAnalysisError, 'ambiguous'):
                 render(':felix is located in :garden. ' + BARE, metadata=header)
         choose.assert_not_called()
 
     def test_late_invalid_semantic_link_keeps_original_error_type(self):
-        with patch('oxie_linked_data.rendering.select_reference_label') as choose:
+        with patch('markdown_ld.rendering.select_reference_label') as choose:
             with self.assertRaises(MarkdownLinkError):
                 render(BARE + '\n\n[cat](missing:Cat){.entity}')
         choose.assert_not_called()
 
     def test_unresolved_bare_namespace_fails_before_any_display_selection(self):
         header = HEADER.replace('"": "https://example.org/#", ', '').replace('  terms:\n    ":felix": {labels: {en: Felix}}\n    ":garden": {labels: {en: "the garden"}}\n', '')
-        with patch('oxie_linked_data.rendering.select_reference_label') as choose:
+        with patch('markdown_ld.rendering.select_reference_label') as choose:
             with self.assertRaises(MarkdownBareError):
                 render(metadata=header)
         choose.assert_not_called()
@@ -347,7 +347,7 @@ class TestStatementRenderingFailures(unittest.TestCase):
                 self.assertIn('href=":felix"', result.html)
 
     def test_marked_raw_html_error_never_enters_links_only_fallback(self):
-        with patch('oxie_linked_data.rendering.render_link_mentions') as fallback:
+        with patch('markdown_ld.rendering.render_link_mentions') as fallback:
             with self.assertRaises(SentenceProjectionError):
                 render(MARKED + '\n\n<span>raw</span>')
         fallback.assert_not_called()
@@ -461,7 +461,7 @@ class TestRenderingIsolation(unittest.TestCase):
             inputs.append(text)
             return original(converter, text)
 
-        with patch('oxie_linked_data.analysis.load_document_metadata', wraps=load_document_metadata) as load:
+        with patch('markdown_ld.analysis.load_document_metadata', wraps=load_document_metadata) as load:
             with patch.object(markdown.Markdown, 'convert', capture):
                 result = render(MARKED)
         self.assertEqual(load.call_count, 1)
@@ -479,8 +479,8 @@ class TestRenderingIsolation(unittest.TestCase):
         self.assertEqual(rendered.analysis.diagnostics, analyzed.diagnostics)
 
     def test_complete_analysis_precedes_any_label_selection(self):
-        from oxie_linked_data.analysis import _analyze_projection
-        from oxie_linked_data.sentence_labels import select_reference_label
+        from markdown_ld.analysis import _analyze_projection
+        from markdown_ld.sentence_labels import select_reference_label
         calls = []
 
         def analyze(*args):
@@ -494,8 +494,8 @@ class TestRenderingIsolation(unittest.TestCase):
             calls.append('label')
             return select_reference_label(*args, **kwargs)
 
-        with patch('oxie_linked_data.rendering._analyze_projection', analyze):
-            with patch('oxie_linked_data.rendering.select_reference_label', choose):
+        with patch('markdown_ld.rendering._analyze_projection', analyze):
+            with patch('markdown_ld.rendering.select_reference_label', choose):
                 result = render(BARE + '\n\n' + BARE)
         self.assertEqual(calls, ['analyzed', 'label', 'label', 'label', 'label'])
         self.assertEqual(len(result.assertions), 2)
@@ -511,14 +511,14 @@ class TestRenderingIsolation(unittest.TestCase):
 
     def test_nested_configuration_snapshot_precedes_metadata_loading(self):
         settings = {'unused': {'values': ['original']}}
-        from oxie_linked_data.rendering import _convert_sentence_inputs
+        from markdown_ld.rendering import _convert_sentence_inputs
 
         def change_after_snapshot(*args, **kwargs):
             settings['unused']['values'].append('later')
             return load_document_metadata(*args, **kwargs)
 
-        with patch('oxie_linked_data.analysis.load_document_metadata', change_after_snapshot):
-            with patch('oxie_linked_data.rendering._convert_sentence_inputs', wraps=_convert_sentence_inputs) as convert:
+        with patch('markdown_ld.analysis.load_document_metadata', change_after_snapshot):
+            with patch('markdown_ld.rendering._convert_sentence_inputs', wraps=_convert_sentence_inputs) as convert:
                 result = render(extensions=iter(DEFAULT_MARKDOWN_EXTENSIONS), extension_configs=settings)
         self.assertEqual(result.html, BARE_HTML)
         self.assertEqual(convert.call_args.kwargs['extension_configs'], {'unused': {'values': ['original']}})
@@ -560,7 +560,7 @@ class TestRenderingIsolation(unittest.TestCase):
         code = f'''
 import sys
 sys.path.insert(0, {str(root)!r})
-from oxie_linked_data.rendering import render_statements, RenderedStatements
+from markdown_ld.rendering import render_statements, RenderedStatements
 for name in ('oxie', 'markdown', 'yaml', 'rdflib', 'pymdownx'):
     assert not any(module == name or module.startswith(name + '.') for module in sys.modules), name
 '''

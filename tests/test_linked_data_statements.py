@@ -5,9 +5,9 @@ import unittest
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
-from oxie_linked_data import NamespaceMap, RelationDefinition, RelationRegistry
-from oxie_linked_data.namespaces import NamespaceError
-from oxie_linked_data.statements import (
+from markdown_ld import NamespaceMap, RelationDefinition, RelationRegistry
+from markdown_ld.namespaces import NamespaceError
+from markdown_ld.statements import (
     AssertionOccurrence, IriTriple, StatementError, resolve_iri_triple,
 )
 
@@ -332,8 +332,8 @@ class TestStatementIntegration(unittest.TestCase):
         code = f'''
 import sys
 sys.path.insert(0, {str(root)!r})
-from oxie_linked_data.namespaces import NamespaceMap
-from oxie_linked_data.statements import AssertionOccurrence, resolve_iri_triple
+from markdown_ld.namespaces import NamespaceMap
+from markdown_ld.statements import AssertionOccurrence, resolve_iri_triple
 triple = resolve_iri_triple(':felix', ':locatedIn', ':garden',
                           namespaces=NamespaceMap({{'': 'https://example.org/#'}}))
 assert triple.predicate == 'https://example.org/#locatedIn'

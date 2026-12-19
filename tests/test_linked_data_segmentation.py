@@ -6,14 +6,14 @@ import unittest
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
-from oxie_linked_data import NamespaceMap, RelationDefinition, RelationRegistry
-from oxie_linked_data.segmentation import (
+from markdown_ld import NamespaceMap, RelationDefinition, RelationRegistry
+from markdown_ld.segmentation import (
     SEGMENTATION_PROFILE, InlinePosition, SegmentationError, segment_sentences,
 )
-from oxie_linked_data.sentences import (
+from markdown_ld.sentences import (
     SentenceError, SentenceReference, UnsupportedInline, match_sentence,
 )
-from oxie_linked_data.statements import IriTriple
+from markdown_ld.statements import IriTriple
 
 
 BASE = 'https://example.org/#'
@@ -446,7 +446,7 @@ class TestSegmentMatchingBoundary(unittest.TestCase):
 class TestSegmentationMarkdownIntegration(unittest.TestCase):
     def project(self, text, profile='default'):
         from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-        from oxie_linked_data.python_markdown_sentences import project_sentence_inputs
+        from markdown_ld.python_markdown_sentences import project_sentence_inputs
         options = (dict(extensions=DEFAULT_MARKDOWN_EXTENSIONS,
                         extension_configs=DEFAULT_MARKDOWN_EXTENSION_CONFIGS)
                    if profile == 'default' else {})
@@ -533,8 +533,8 @@ class TestSegmentationMarkdownIntegration(unittest.TestCase):
         code = f'''
 import sys
 sys.path.insert(0, {str(root)!r})
-from oxie_linked_data.segmentation import segment_sentences
-from oxie_linked_data.sentences import SentenceReference
+from markdown_ld.segmentation import segment_sentences
+from markdown_ld.sentences import SentenceReference
 ref = SentenceReference('https://example.org/#cat', ':cat')
 parts = [ref, ' is in ', ref, '. ', ref, ' is in ', ref, '.']
 assert len(segment_sentences(parts, language='en')) == 2

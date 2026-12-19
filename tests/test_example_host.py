@@ -112,7 +112,7 @@ class TestExampleHost(unittest.TestCase):
             ids = set(findall(r' id="([^"]+)"', article))
             self.assertIn('../../page/garden.html#first-cat', hrefs)
             self.assertIn('../../page/garden.html#resting', hrefs)
-            self.assertIn('../../page/garden.html#oxield-mention-3', hrefs)
+            self.assertIn('../../page/garden.html#markdown-ld-mention-3', hrefs)
             self.assertIn('../../page/garden.html', hrefs)
             self.assertTrue(all(href.split('#')[1] in ids for href in hrefs if '#' in href))
             self.assertIn('&lt;https://example.org/', detail)
@@ -186,7 +186,7 @@ class TestExampleHost(unittest.TestCase):
             '    mode: registered_phrases\n'
             '---\n'
             ':felix is in :garden.\n\n'
-            '```oxie-rdf\n'
+            '```markdown-ld\n'
             ':felix ont:locatedIn :garden .\n'
             '```\n',
             encoding='utf-8',

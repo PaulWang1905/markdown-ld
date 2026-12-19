@@ -8,12 +8,12 @@ from rdflib.compare import isomorphic
 from rdflib.namespace import PROV, RDF, RDFS, XSD
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data.analysis import analyze_statements
-from oxie_linked_data.compiler import DocumentInput, compile_references
-from oxie_linked_data.markdown_output import compile_markdown
-from oxie_linked_data.rdf_terms import BlankNode, RdfLiteral, RdfTriple
-from oxie_linked_data.rendering import render_statements
-from oxie_linked_data.serialization import DocumentGraph, document_graph, serialize_dataset, serialize_jsonld, serialize_turtle
+from markdown_ld.analysis import analyze_statements
+from markdown_ld.compiler import DocumentInput, compile_references
+from markdown_ld.markdown_output import compile_markdown
+from markdown_ld.rdf_terms import BlankNode, RdfLiteral, RdfTriple
+from markdown_ld.rendering import render_statements
+from markdown_ld.serialization import DocumentGraph, document_graph, serialize_dataset, serialize_jsonld, serialize_turtle
 
 
 E = Namespace('https://example.org/entities.html#')
@@ -35,7 +35,7 @@ GARDEN = ':felix a ont:Cat ; rdfs:label "Felix"@en ; ont:locatedIn :garden .\n:g
 
 
 def fence(data):
-    return '```oxie-rdf\n' + data + '\n```'
+    return '```markdown-ld\n' + data + '\n```'
 
 
 def compile_one(body, name='garden.md', iri=PAGE, metadata=HEADER):
@@ -76,6 +76,63 @@ class TestStructuredInput(unittest.TestCase):
             self.assertEqual(body[mention.start:mention.end], '[Felix](:felix)')
             self.assertEqual(doc.assertion_sources[0].start, 0)
 
+    def test_removing_a_fence_keeps_tight_lists_and_continuing_quotes_whole(self):
+        def nested(prefix):
+            return prefix + fence(FACT).replace('\n', '\n' + prefix)
+        for body, expected in (
+                ('- first item\n' + nested('  ') + '\n- second item', '- first item\n- second item'),
+                ('- first\n- second\n' + nested('  ') + '\n- third', '- first\n- second\n- third'),
+                ('1. one\n2. ' + fence(FACT).replace('\n', '\n   ') + '\n3. three', '1. one\n3. three'),
+                ('> Quote one.\n' + nested('> ') + '\n> Quote two.', '> Quote one.\n>\n> Quote two.'),
+                ('> Quote one.\n' + nested('> ') + '\n>\n> Quote two.', '> Quote one.\n>\n> Quote two.'),
+                ('Para one.\n' + fence(FACT) + '\nPara two.', 'Para one.\n\nPara two.'),
+                ('Para one.\n\n' + fence(FACT) + '\n- item', 'Para one.\n\n- item'),
+                ('- first item\n' + nested('  ') + '\n    - nested item', '- first item\n    - nested item'),
+                ('1. first\n' + nested('   ') + '\n    1. nested', '1. first\n    1. nested'),
+                # CommonMark cannot start this list inside a paragraph.
+                ('1. first\n' + nested('   ') + '\n    3. nested', '1. first\n\n    3. nested'),
+                # A tight item's text continues; a blank line would end the
+                # list in Python-Markdown at a two-column continuation.
+                ('- a\n' + nested('  ') + '\n  more\n- b', '- a\n  more\n- b'),
+                ('- a\n' + nested('  ') + '\n  - n', '- a\n  - n'),
+                # A quote line holding only > belongs to the quote, not the fence.
+                ('> First.\n>\n' + fence(FACT) + '\n> Second.', '> First.\n>\n\n> Second.'),
+                ('> Quote.\n>\n' + fence(FACT) + '\nAfter.', '> Quote.\n>\n\nAfter.'),
+                ('- a\n  > q\n' + nested('  > ') + '\n  > - n', '- a\n  > q\n  >\n  > - n'),
+                # The item's text moves onto its marker line, even after a paragraph.
+                ('Intro\n- ' + fence(FACT).replace('\n', '\n  ') + '\n  more', 'Intro\n- more')):
+            with self.subTest(body=body):
+                doc = compile_one(body)
+                self.assertEqual(len(doc.assertions), 1)
+                self.assertEqual(doc.markdown, expected)
+        # Indented code cannot move onto a list marker line.
+        with self.assertRaisesRegex(ValueError, 'garden.md:4: .*content column'):
+            compile_one('- ' + fence(FACT).replace('\n', '\n  ') + '\n      code')
+
+    def test_fence_removal_keeps_quote_nesting_and_refuses_merged_blocks(self):
+        def nested(prefix):
+            return prefix + fence(FACT).replace('\n', '\n' + prefix)
+        for body, expected in (
+                # Quotes continue by CommonMark's reading, not by the marker spelling.
+                (' > a\n' + nested(' > ') + '\n> b', ' > a\n >\n> b'),
+                ('> > a\n' + nested('> > ') + '\n>> b', '> > a\n> >\n>> b'),
+                # A quote that the fence opened still starts on its own.
+                ('- a\n' + nested('> ') + '\n> b', '- a\n\n> b'),
+                # An item marker alone on its line keeps its content below it.
+                ('1.\n' + nested('   ') + '\n   text', '1.\n   text'),
+                # Text after a block that is not a paragraph stays in the item.
+                ('- a\n' + nested('  ') + '\n' + nested('  ') + '\n  b', '- a\n  b'),
+                ('- a\n  ***\n' + nested('  ') + '\n  b', '- a\n  ***\n  b')):
+            with self.subTest(body=body):
+                self.assertEqual(compile_one(body).markdown, expected)
+        for body in ('1. a\n\n' + fence(FACT) + '\n\n1. b',         # two lists would merge
+                     '- a\n' + fence(FACT) + '\n    code',             # code would join the item
+                     '- a\n' + fence(FACT) + '\n  b',                  # text would join the item
+                     nested('- - ').replace('\n- - ', '\n    ') + '\n  more',   # outer item would vanish
+                     '- ' + fence(FACT).replace('\n', '\n  ') + '\n  - - -'):   # a rule would replace the list
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, 'garden.md:[0-9]+: '):
+                compile_one(body)
+
     def test_repeated_emissions_remain_occurrences_and_bnodes_have_fence_scope(self):
         block = fence(FACT + '\n' + FACT + '\n_:claim ont:attribution :witness ; ont:said "cat:Felix" .')
         doc = compile_one(block + '\n\n' + block)
@@ -110,7 +167,7 @@ class TestStructuredInput(unittest.TestCase):
 
     def test_multiline_literal_retains_its_original_characters_in_a_quoted_fence(self):
         expected = 'one\r\ntwo\rthree\nfour\x00\ufffd'
-        body = ('> ~~~oxie-rdf\r\n> :felix ont:note """one\r\n> two\r> three\n'
+        body = ('> ~~~markdown-ld\r\n> :felix ont:note """one\r\n> two\r> three\n'
                 '> four\x00\ufffd""" .\r\n> ~~~')
         doc = compile_one(body)
         fact, = doc.assertions
@@ -125,7 +182,7 @@ class TestStructuredInput(unittest.TestCase):
         for invalid in ('<urn:subject> .', '[] .', '(:felix) .', r':s ont:p "\uWXYZ" .',
                         ':s^ont:path ont:p :o .', ':s ont:p << :s ont:p :o >> .'):
             bad = DocumentInput('second.md', fence(FACT + '\n' + invalid), HEADER)
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'second.md:.*invalid oxie-rdf Turtle'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'second.md:.*invalid Turtle in markdown-ld fence'):
                 compile_markdown([good, bad])
         valid = compile_one(fence('[ ont:where :garden ] .\n[] ont:where :garden .'))
         self.assertEqual(len(valid.assertions), 2)
@@ -184,21 +241,21 @@ class TestStructuredInput(unittest.TestCase):
 
     def test_errors_are_local_to_the_authored_input_and_atomic(self):
         for data, message in [(fence(':felix missing:where :garden .'), r'bad.md:4:'),
-                              (fence(FACT).replace('oxie-rdf', 'oxie-rdf extra'), r'bad.md:3:'),
-                              ('~~~oxie-rdf\n'+FACT, r'bad.md:3:'),
+                              (fence(FACT).replace('markdown-ld', 'markdown-ld extra'), r'bad.md:3:'),
+                              ('~~~markdown-ld\n'+FACT, r'bad.md:3:'),
                               (fence('"https://n.test" ont:p :garden .'), 'valid subject'),
                               (fence(':felix _:predicate :garden .'), 'valid predicate')]:
             docs = [DocumentInput('good.md', fence(FACT), HEADER), DocumentInput('bad.md', 'Hi.\n\n'+data, HEADER)]
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, message):
                 compile_markdown(docs)
-        with patch.dict('sys.modules', {'pyoxigraph': None}), self.assertRaisesRegex(ValueError, r'garden.md:1:.*oxield\[rdf\]'):
+        with patch.dict('sys.modules', {'pyoxigraph': None}), self.assertRaisesRegex(ValueError, r'garden.md:1:.*markdown-ld\[rdf\]'):
             compile_one(fence(FACT))
         with self.assertRaisesRegex(ValueError, 'requires statement compilation'):
             compile_references([DocumentInput('reference.md', fence(FACT), HEADER)])
 
     def test_examples_protected_containers_quotes_lists_and_inactive_documents(self):
         marked = fence(FACT)
-        for body in (marked.replace('oxie-rdf','turtle'), '````md\n'+marked+'\n````',
+        for body in (marked.replace('markdown-ld','turtle'), '````md\n'+marked+'\n````',
                      '    '+marked.replace('\n', '\n    ')):
             doc = compile_one(body)
             self.assertEqual((doc.markdown, doc.assertions), (body, ()))
@@ -247,6 +304,18 @@ class TestStructuredInput(unittest.TestCase):
         graph = dataset.graph(URIRef(PAGE+'#assertions'))
         self.assertEqual(len(graph), 4)
         self.assertEqual(len(set(graph.subjects())), 4)
+
+    def test_many_identical_anonymous_nodes_export_with_order_independent_labels(self):
+        legs = ':felix ont:hasPart ' + ' , '.join(['[ a ont:Leg ]'] * 40) + ' .'
+        tree = ':felix ont:hasPart [ ont:name "b" ; ont:hasPart [ ont:name "c" ] ] , [ ont:name "a" ] .'
+        swapped = ':felix ont:hasPart [ ont:name "a" ] , [ ont:name "b" ; ont:hasPart [ ont:name "c" ] ] .'
+        first = serialize_dataset([document_graph(compile_one(fence(legs) + '\n\n' + fence(tree)))])
+        self.assertEqual(first, serialize_dataset([document_graph(compile_one(fence(swapped) + '\n\n' + fence(legs)))]))
+        dataset = Dataset()
+        dataset.parse(data=first, format='json-ld')
+        graph = dataset.graph(URIRef(PAGE+'#assertions'))
+        self.assertEqual(len(set(graph.objects(E.felix, O.hasPart))), 42)
+        self.assertEqual(len(graph), 86)
 
     def test_authored_and_generated_mention_share_one_flat_fact_with_two_memberships(self):
         doc = compile_one('[Felix](:felix)\n\n'+fence('<'+PAGE+'> <'+str(MENTIONS)+'> :felix .'))

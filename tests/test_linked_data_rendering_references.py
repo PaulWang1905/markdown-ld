@@ -8,16 +8,16 @@ from unittest.mock import patch
 import markdown
 
 from _markdown_profile import DEFAULT_MARKDOWN_EXTENSIONS, DEFAULT_MARKDOWN_EXTENSION_CONFIGS
-from oxie_linked_data.analysis import StatementAnalysisError, analyze_statements
-from oxie_linked_data.compiler import DocumentInput, compile_references
-from oxie_linked_data.labels import LabelCandidate, LabelCatalog, LabelKind
-from oxie_linked_data.namespaces import NamespaceMap
-from oxie_linked_data.preparation import prepare_catalog
-from oxie_linked_data.python_markdown import MarkdownLinkError, render_mentions
-from oxie_linked_data.python_markdown_bare import BareDiagnostic, render_bare_mentions
-from oxie_linked_data.python_markdown_sentences import SentenceProjectionError
-from oxie_linked_data.rendering import render_statements
-from oxie_linked_data.workspace import load_workspace
+from markdown_ld.analysis import StatementAnalysisError, analyze_statements
+from markdown_ld.compiler import DocumentInput, compile_references
+from markdown_ld.labels import LabelCandidate, LabelCatalog, LabelKind
+from markdown_ld.namespaces import NamespaceMap
+from markdown_ld.preparation import prepare_catalog
+from markdown_ld.python_markdown import MarkdownLinkError, render_mentions
+from markdown_ld.python_markdown_bare import BareDiagnostic, render_bare_mentions
+from markdown_ld.python_markdown_sentences import SentenceProjectionError
+from markdown_ld.rendering import render_statements
+from markdown_ld.workspace import load_workspace
 from test_linked_data_rendering import BASE, BARE, HEADER, MARKED, TRIPLE, WORKSPACE, labels, render
 
 
@@ -297,7 +297,7 @@ class TestReferenceDisplayIsolation(unittest.TestCase):
                 self.assertEqual(result.reference_labels, ())
 
     def test_whole_analysis_precedes_every_display_choice_in_one_conversion(self):
-        from oxie_linked_data.analysis import _analyze_projection
+        from markdown_ld.analysis import _analyze_projection
         original = markdown.Markdown.convert
         calls = []
         inputs = []
@@ -319,7 +319,7 @@ class TestReferenceDisplayIsolation(unittest.TestCase):
             inputs.append(text)
             return original(converter, text)
 
-        with patch('oxie_linked_data.rendering._analyze_projection', analyze):
+        with patch('markdown_ld.rendering._analyze_projection', analyze):
             with patch.object(catalog, 'resolve', choose), patch.object(markdown.Markdown, 'convert', convert):
                 result = render(body, labels=catalog)
         self.assertEqual(calls, ['analyzed', 'label', 'label', 'label', 'label'])
