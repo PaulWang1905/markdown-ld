@@ -9,7 +9,7 @@ description = "Explicit linked-data references and controlled statements in Mark
 readme = "README.md"
 requires-python = ">=3.9"
 authors = [{ name = "Puyu Wang" }]
-license = "Apache-2.0"
+license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 keywords = ["markdown", "linked-data", "rdf", "rdfa", "turtle", "json-ld", "shacl", "semantic-web"]
 classifiers = [

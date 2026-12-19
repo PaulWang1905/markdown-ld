@@ -5,7 +5,8 @@ This project follows [Semantic Versioning](https://semver.org/). Versions before
 
 ## 0.1.0a1 (unreleased)
 
-The first public alpha. Install it with `pip install markdown-ld` and import
+The first public alpha, licensed under the GNU General Public License,
+version 3 or later. Install it with `pip install markdown-ld` and import
 `markdown_ld`.
 
 - **Compile annotated Markdown.** Turn Markdown and an optional shared workspace
