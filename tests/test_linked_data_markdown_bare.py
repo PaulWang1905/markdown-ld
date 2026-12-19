@@ -147,15 +147,18 @@ class TestBareMarkdown(unittest.TestCase):
         self.assertEqual(caught.exception.source, 'garden.md')
         self.assertEqual(caught.exception.spelling, ':felix')
 
-    def test_inline_raw_html_restores_baseline_for_the_whole_document(self):
+    def test_inline_raw_html_keeps_only_its_own_paragraph_literal(self):
         for source in ('<span> :felix </span> :garden', '<span>**:felix**</span>',
-                       ':felix\n\n<a href=":garden">raw</a>',
                        '<span title="<x>"> :felix </span>'):
             with self.subTest(source=source):
                 result = render(source, LabelCatalog([label()]))
                 self.assertEqual(result.html, ordinary(source))
                 self.assertEqual(result.mentions, ())
-                self.assertEqual([item.code for item in result.diagnostics], ['raw_html'])
+                self.assertEqual({item.code for item in result.diagnostics}, {'raw_html'})
+        result = render(':felix\n\n<a href=":garden">raw</a>', LabelCatalog([label()]))
+        self.assertEqual(result.html, '<p><span>Felix</span></p>\n<p><a href=":garden">raw</a></p>')
+        self.assertEqual([item.spelling for item in result.mentions], [':felix'])
+        self.assertEqual(result.diagnostics, ())
 
     def test_opaque_html_blocks_are_protected_and_markdown_enabled_html_is_eligible(self):
         source = '<div>\n:felix\n</div>\n\nOutside :garden'

@@ -90,16 +90,14 @@ class TestCombinedMarkdown(unittest.TestCase):
         self.assertEqual(sum(isinstance(item, BareDiagnostic) for item in result.diagnostics), 1)
         self.assertEqual([item.spelling for item in result.mentions], [':felix'])
 
-    def test_inline_html_fallback_keeps_labelled_links_and_discards_bare_results(self):
-        source = ':felix [cat](:felix) [typo](unknown:Cat)\n\n<span> :garden </span>'
+    def test_inline_html_paragraph_keeps_labelled_links_and_literal_bare_references(self):
+        source = ':felix [cat](:felix) [typo](unknown:Cat)\n\n<span> :garden </span> [garden](:garden)'
         result = render(source)
-        link_only = render_link_mentions(source, NAMESPACES, **arguments())
-        self.assertEqual(result.html, link_only.html)
-        self.assertEqual([(item.ordinal, item.kind, item.iri) for item in result.mentions],
-                         [(1, 'link', BASE + 'felix')])
-        self.assertEqual(result.diagnostics[:-1], link_only.diagnostics)
-        self.assertEqual(result.diagnostics[-1].code, 'raw_html')
-        self.assertNotIn('<span>Felix</span>', result.html)
+        self.assertEqual([(item.ordinal, item.kind, item.spelling) for item in result.mentions],
+                         [(1, 'bare', ':felix'), (2, 'link', ':felix'), (3, 'link', ':garden')])
+        self.assertIn('<p><span>Felix</span> <a href', result.html)
+        self.assertIn('<span> :garden </span> <a href="' + BASE + 'garden">garden</a>', result.html)
+        self.assertEqual([item.code for item in result.diagnostics if hasattr(item, 'code')], ['raw_html'])
 
     def test_html_fallback_cannot_hide_invalid_destinations_or_predicate_markers(self):
         for link in ('[cat](:felix){href="https://other.org/"}',
@@ -108,15 +106,15 @@ class TestCombinedMarkdown(unittest.TestCase):
                 with self.assertRaises(MarkdownLinkError):
                     render('<span>raw</span> ' + link)
 
-    def test_bare_namespace_errors_do_not_escape_a_discarded_fallback_pass(self):
+    def test_bare_namespace_errors_stay_inside_a_raw_html_paragraph(self):
         for convert in (render_mentions, render_bare_mentions):
-            for source in (':felix\n\n<span>raw</span>', '<span>raw</span>\n\n:felix'):
-                with self.subTest(convert=convert.__name__, source=source):
-                    result = convert(source, NamespaceMap(), **arguments())
-                    self.assertEqual(result.mentions, ())
-                    self.assertEqual([item.code for item in result.diagnostics], ['raw_html'])
-            with self.assertRaises(MarkdownBareError):
-                convert(':felix', NamespaceMap(), **arguments())
+            with self.subTest(convert=convert.__name__):
+                result = convert('<span>raw</span> :felix', NamespaceMap(), **arguments())
+                self.assertEqual(result.mentions, ())
+                self.assertEqual([item.code for item in result.diagnostics], ['raw_html'])
+                for source in (':felix', ':felix\n\n<span>raw</span>', '<span>raw</span>\n\n:felix'):
+                    with self.assertRaises(MarkdownBareError):
+                        convert(source, NamespaceMap(), **arguments())
 
     def test_single_form_documents_agree_with_existing_entry_points(self):
         text = '**:felix** and :garden.'
@@ -125,10 +123,9 @@ class TestCombinedMarkdown(unittest.TestCase):
         text = '[**the cat**](:felix) and [garden](:garden).'
         self.assertEqual(render(text).html, render_link_mentions(text, NAMESPACES, **arguments()).html)
 
-    def test_conversion_uses_source_once_or_retries_the_original_on_fallback(self):
+    def test_conversion_uses_the_source_once_even_with_raw_html(self):
         original_convert = markdown.Markdown.convert
-        for source, expected_calls in ((':felix [cat](:felix)', 1),
-                                       (':felix <span>raw</span> [cat](:felix)', 2)):
+        for source in (':felix [cat](:felix)', ':felix <span>raw</span> [cat](:felix)'):
             inputs = []
 
             def record(converter, text):
@@ -138,7 +135,7 @@ class TestCombinedMarkdown(unittest.TestCase):
             with self.subTest(source=source):
                 with patch.object(markdown.Markdown, 'convert', record):
                     render(source)
-                self.assertEqual(inputs, [source] * expected_calls)
+                self.assertEqual(inputs, [source])
 
     def test_fallback_accepts_one_shot_extension_iterables(self):
         source = '<span>raw</span> :felix [cat](:felix)'

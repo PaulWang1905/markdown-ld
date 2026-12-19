@@ -90,8 +90,12 @@ class TestRdfaSentences(unittest.TestCase):
         self.assertEqual([r.mention.spelling for r in result.mentions], [':garden', ':felix'])
         claim, = result.assertions
         self.assertEqual((claim.triple.subject, claim.triple.object), (BASE+'felix', BASE+'garden'))
-        with self.assertRaisesRegex(ValueError, 'raw HTML'):
-            render_statements(DocumentInput('raw.md', '<b>Raw text</b>.', ACTIVE), workspace=self.workspace, rdfa=True)
+        # Raw HTML elsewhere no longer blocks RDFa; inside an RDFa sentence it fails.
+        html = render_statements(DocumentInput('raw.md', '<b>Raw text</b>.', ACTIVE),
+                                 workspace=self.workspace, rdfa=True).html
+        self.assertIn('<b>Raw text</b>', html)
+        with self.assertRaisesRegex(RdfaError, 'raw HTML inside an RDFa sentence'):
+            self.compile('[In the garden, <b>Felix</b> is resting.]' + ROLES, ACTIVE)
 
     def test_authored_span_works_without_phrase_mode_including_quote_and_links(self):
         body = '> [In the *garden*, [Felix](:felix) is resting.]'+ROLES

@@ -309,7 +309,7 @@ class TestProjectionEscapesAndHtml(unittest.TestCase):
         result = project('[Felix](:felix){title=":other"} is in :garden.')
         self.assertEqual([item.iri for item in references(result)], [BASE + 'felix', BASE + 'garden'])
 
-    def test_inline_and_block_html_disable_all_container_projection(self):
+    def test_html_disables_only_the_container_that_holds_it(self):
         html = ('<span>raw</span>', '<!-- comment -->', '<br>', '<div>raw</div>',
                 '<script>example</script>', '<div markdown="1">\n' + BARE + '\n</div>')
         for profile in ('minimal', 'default'):
@@ -317,15 +317,24 @@ class TestProjectionEscapesAndHtml(unittest.TestCase):
                 for text in (BARE + '\n\n' + raw, raw + '\n\n' + BARE):
                     with self.subTest(profile=profile, raw=raw, text=text):
                         result = project(text, profile)
-                        self.assertEqual(result.containers, ())
-                        self.assertEqual(result.diagnostics[-1].code, 'raw_html')
+                        self.assertEqual(triples(result), (TRIPLE,))
+                        self.assertFalse(any(item.code == 'raw_html' for item in result.diagnostics))
+            for text in ('<span>raw</span> ' + BARE, BARE[:-1] + ' <br>today.'):
+                with self.subTest(profile=profile, inline=text):
+                    result = project(text, profile)
+                    self.assertEqual(triples(result), ())
+                    self.assertEqual({item.code for item in result.diagnostics}, {'raw_html'})
 
     def test_raw_html_cannot_silently_drop_explicit_predicates(self):
-        for raw in ('<span>raw</span>', '<div>raw</div>',
-                    '<div markdown="1">\ntext\n</div>'):
+        for raw in ('<span>raw</span>', '<div>raw</div>', '<div markdown="1">\ntext\n</div>'):
             with self.subTest(raw=raw):
-                with self.assertRaisesRegex(SentenceProjectionError, 'raw HTML'):
-                    project(MARKED + '\n\n' + raw)
+                self.assertEqual(len(project(MARKED + '\n\n' + raw).containers), 2)
+        # In the same paragraph the predicate stays in the projection, beside an
+        # unsupported part, so analysis refuses it rather than dropping it.
+        container, = project(MARKED + ' <span>raw</span>').containers
+        self.assertEqual([part.role for part in container.parts if isinstance(part, SentenceReference)],
+                         ['predicate'])
+        self.assertIn(UnsupportedInline('parser_placeholder'), container.parts)
 
     def test_raw_html_fallback_does_not_hide_invalid_explicit_links(self):
         for link in ('[cat](:felix){href="https://other.org/"}',
@@ -334,12 +343,12 @@ class TestProjectionEscapesAndHtml(unittest.TestCase):
                 with self.assertRaises(MarkdownLinkError):
                     project('<span>raw</span> ' + link)
 
-    def test_bare_resolution_errors_are_discarded_only_for_document_fallback(self):
-        with self.assertRaises(MarkdownBareError):
-            project(BARE, namespaces=NamespaceMap())
-        result = project(BARE + '\n\n<span>raw</span>', namespaces=NamespaceMap())
-        self.assertEqual(result.containers, ())
-        self.assertEqual([item.code for item in result.diagnostics], ['raw_html'])
+    def test_bare_resolution_errors_are_discarded_only_beside_raw_html(self):
+        for text in (BARE, BARE + '\n\n<span>raw</span>'):
+            with self.subTest(text=text), self.assertRaises(MarkdownBareError):
+                project(text, namespaces=NamespaceMap())
+        result = project('<span>raw</span> ' + BARE, namespaces=NamespaceMap())
+        self.assertEqual({item.code for item in result.diagnostics}, {'raw_html'})
 
     def test_character_references_alone_do_not_trigger_html_fallback(self):
         result = project(':felix is&#32;in :garden.\n\n&lt;example&gt; &amp;')

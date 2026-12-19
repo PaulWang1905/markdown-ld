@@ -2,13 +2,13 @@
 import re
 from dataclasses import dataclass, field
 from html import escape
-from typing import Dict, Iterable, Mapping, Optional, Tuple
+from typing import Dict, Iterable, Mapping, Optional, Set, Tuple
 from xml.etree.ElementTree import Element
 
 from .bare import _OPEN, _iter_bare_candidates
 from .labels import LabelCatalog, LabelChoice
 from .namespaces import NamespaceError, NamespaceMap
-from .python_markdown_fences import convert_markdown
+from .python_markdown_fences import check_tab_length, convert_markdown
 
 
 _START = r'(?<![^\s' + re.escape(''.join(sorted(_OPEN))) + r'])(?:[A-Za-z][A-Za-z0-9_-]*)?:'
@@ -56,6 +56,9 @@ class _BareState:
     diagnostics: Dict[Tuple[str, str], BareDiagnostic] = field(default_factory=dict)
     errors: Dict[str, MarkdownBareError] = field(default_factory=dict)
     inline_html: bool = False
+    # Placeholders for raw HTML tags, as opposed to character references,
+    # which Python-Markdown stashes the same way.
+    html_placeholders: Set[str] = field(default_factory=set)
 
 
 def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
@@ -63,12 +66,13 @@ def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
                          language: Optional[str] = None,
                          workspace_language: Optional[str] = None,
                          extensions: Iterable[str] = (),
-                         extension_configs: Optional[Mapping[str, dict]] = None) -> BareMarkdown:
+                         extension_configs: Optional[Mapping[str, dict]] = None,
+                         tab_length: int = 4) -> BareMarkdown:
     '''Render bare IDs using a pre-collected catalogue, without asserting triples.
 
     This separate prototype does not expand labelled links or discover document
-    metadata. Caller-selected extensions define Markdown syntax. Documents with
-    inline raw HTML retain baseline rendering and produce a diagnostic.
+    metadata. Caller-selected extensions define Markdown syntax. Bare references
+    in a paragraph with inline raw HTML stay as written, with a diagnostic.
     Original-file ranges and analysis/render replay remain unimplemented.
     '''
     if not isinstance(text, str):
@@ -86,24 +90,63 @@ def render_bare_mentions(text: str, namespaces: NamespaceMap, *, source: str,
 
     profile = tuple(extensions)
     converter = markdown.Markdown(extensions=[*profile, 'attr_list'],
-                                  extension_configs=dict(extension_configs or {}))
+                                  extension_configs=dict(extension_configs or {}),
+                                  tab_length=check_tab_length(tab_length))
     state = _install_bare_processors(converter, namespaces, source, labels,
                                      language, workspace_language)
     html = convert_markdown(converter, text, source)
-    if state.inline_html:
-        baseline = convert_markdown(markdown.Markdown(extensions=[*profile, 'attr_list'],
-                                                      extension_configs=dict(extension_configs or {})),
-                                    text, source)
-        return BareMarkdown(baseline, (), (_raw_html_diagnostic(source),))
     if state.errors:
         raise next(iter(state.errors.values()))
     return BareMarkdown(html, tuple(state.mentions.values()),
                         tuple(state.diagnostics[key] for key in sorted(state.diagnostics)))
 
 
-def _raw_html_diagnostic(source):
-    return BareDiagnostic(source, 'raw_html', '',
-                          'inline raw HTML is unsupported; bare references remain literal')
+# Elements whose own text forms one run of prose: a paragraph, list item, cell
+# or heading. Inline raw HTML affects only the container that holds it.
+_CONTAINERS = frozenset(('p', 'li', 'dt', 'dd', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'))
+
+
+def _raw_html_containers(root, placeholders):
+    '''Return the prose containers whose own inline content includes raw HTML.
+
+    ``placeholders`` are the stash keys of raw HTML tags. Text inside nested
+    containers, such as a sublist, belongs to that container instead.
+    '''
+    from markdown.util import HTML_PLACEHOLDER_RE
+
+    if not placeholders:
+        return set()
+
+    def own_text(node):
+        parts = [node.text or '']
+        for child in node:
+            if child.tag not in _CONTAINERS:
+                parts.append(own_text(child))
+            parts.append(child.tail or '')
+        return ''.join(parts)
+
+    # The pattern captures only the stash number; compare whole placeholders.
+    return {node for node in root.iter() if node.tag in _CONTAINERS
+            and not placeholders.isdisjoint(match.group() for match in HTML_PLACEHOLDER_RE.finditer(own_text(node)))}
+
+
+def _container(node, parents):
+    while node in parents and node.tag not in _CONTAINERS:
+        node = parents[node]
+    return node
+
+
+def _unwrap(node, parents, text):
+    '''Replace an inline element with literal text, keeping the text after it.'''
+    parent = parents[node]
+    children = list(parent)
+    index = children.index(node)
+    addition = text + (node.tail or '')
+    if index:
+        children[index - 1].tail = (children[index - 1].tail or '') + addition
+    else:
+        parent.text = (parent.text or '') + addition
+    parent.remove(node)
 
 
 def _escape_label(text):
@@ -143,6 +186,7 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
     # Copy the list so ordinary Markdown instances keep their existing dialect.
     converter.ESCAPED_CHARS = [*converter.ESCAPED_CHARS, ':']
     records = {}
+    failures = {}
     state = _BareState()
 
     def diagnose(code, spelling, message):
@@ -153,14 +197,13 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
             result = super().handleMatch(match, data)
             if result[0] is not None:
                 state.inline_html = True
+                state.html_placeholders.add(result[0])
             return result
 
     class BareProcessor(InlineProcessor):
         ANCESTOR_EXCLUDES = ('a', 'img', 'code', 'pre', 'script', 'style', 'span')
 
         def handleMatch(self, match, data):
-            if state.inline_html:
-                return None, None, None
             # Footnotes appends a generated nonbreaking space before the return
             # link. Its placeholder is whitespace at the end of authored prose.
             if NBSP_PLACEHOLDER in data:
@@ -182,15 +225,13 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
             try:
                 iri = namespaces.expand(candidate.spelling)
             except NamespaceError as error:
-                # A later paragraph may disable bare processing for the whole
-                # document. Only surface these errors after choosing that policy.
-                state.errors[candidate.spelling] = MarkdownBareError(
-                    str(error), source, candidate.spelling)
-                return None, None, None
+                # Raise only once the tree shows the reference is not in a
+                # paragraph with raw HTML, where it stays as written.
+                node = Element('span')
+                node.text = AtomicString(_escape_label(candidate.spelling))
+                failures[node] = (candidate.spelling, MarkdownBareError(str(error), source, candidate.spelling))
+                return node, candidate.start, candidate.end
             label = labels.resolve(iri, candidate.spelling, language, workspace_language)
-            if label.ambiguous:
-                diagnose('ambiguous_label', candidate.spelling,
-                         'multiple display labels; retaining the authored identifier')
             node = Element('span')
             node.text = AtomicString(_escape_label(label.text))
             records[node] = (candidate.spelling, iri, label)
@@ -198,9 +239,24 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
 
     class CollectMentions(Treeprocessor):
         def run(self, root):
-            for node in root.iter():
-                if node in records:
-                    spelling, iri, label = records[node]
+            parents = {child: parent for parent in root.iter() for child in parent}
+            raw = _raw_html_containers(root, state.html_placeholders)
+            for node in [node for node in root.iter() if node in records or node in failures]:
+                spelling = (records.get(node) or failures[node])[0]
+                if _container(node, parents) in raw:
+                    # Raw HTML can make text literal, as in <code>, so a
+                    # paragraph holding it keeps its references as written.
+                    _unwrap(node, parents, spelling)
+                    diagnose('raw_html', spelling,
+                             'inline raw HTML in this paragraph; the bare reference stays as written')
+                elif node in failures:
+                    _unwrap(node, parents, spelling)
+                    state.errors.setdefault(spelling, failures[node][1])
+                else:
+                    _, iri, label = records[node]
+                    if label.ambiguous:
+                        diagnose('ambiguous_label', spelling,
+                                 'multiple display labels; retaining the authored identifier')
                     state.mentions[node] = BareMention(
                         source, len(state.mentions) + 1, spelling, iri, label)
 

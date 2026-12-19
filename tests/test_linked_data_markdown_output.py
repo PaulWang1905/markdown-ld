@@ -610,12 +610,17 @@ class TestMarkdownRefusals(OutputFixture, unittest.TestCase):
         title = self.compile('[Felix][f]\n\n[f]: :felix "a\u2028b"\n', REFERENCES)
         self.assertIn('[f]: <https://example.org/#felix> "a\u2028b"', title.markdown)
 
-    def test_legacy_html_renderer_retains_raw_html_fallback(self):
+    def test_html_renderer_keeps_facts_beside_raw_html(self):
         original = DocumentInput('cats.md', CLAIM + '\n\n<span>raw</span>', SENTENCES)
         result = render_statements(original, workspace=self.workspace)
-        self.assertEqual(result.assertions, ())
-        self.assertIn(CLAIM, result.html)
-        self.assertEqual(result.diagnostics[-1].code, 'raw_html')
+        self.assertEqual(len(result.assertions), 1)
+        self.assertIn('<p><span>raw</span></p>', result.html)
+        self.assertEqual(result.diagnostics, ())
+        inline = render_statements(DocumentInput('cats.md', '<b>Note</b> ' + CLAIM, SENTENCES),
+                                   workspace=self.workspace)
+        self.assertEqual(inline.assertions, ())
+        self.assertIn(CLAIM, inline.html)
+        self.assertEqual({item.code for item in inline.diagnostics}, {'raw_html'})
 
 
 if __name__ == '__main__':

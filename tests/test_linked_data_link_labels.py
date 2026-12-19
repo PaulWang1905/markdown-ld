@@ -211,22 +211,27 @@ class TestLinkLabelBoundaries(unittest.TestCase):
                 result = learn(text + '\n\n[Felix](:felix)')
                 self.assertEqual([label.text for label in result.labels], ['Felix'])
 
-    def test_inline_html_disables_learning_regardless_of_position(self):
-        for html in ('<span>raw</span>', 'Text <!-- comment -->',
-                     '[<b>Felix</b>](:felix)', 'Text <script>var a = 1;</script>'):
-            for text in (html + '\n\n[Felix](:felix)', '[Felix](:felix)\n\n' + html):
-                with self.subTest(text=text):
+    def test_inline_html_disables_learning_only_in_its_paragraph(self):
+        for html in ('<span>raw</span>', 'Text <!-- comment -->', 'Text <script>var a = 1;</script>'):
+            with self.subTest(html=html):
+                result = learn(html + ' [Felix](:felix)')
+                self.assertEqual(result.labels, ())
+                self.assertEqual([item.code for item in result.diagnostics], ['raw_html'])
+                for text in (html + '\n\n[Felix](:felix)', '[Felix](:felix)\n\n' + html):
                     result = learn(text)
-                    self.assertEqual(result.labels, ())
-                    self.assertEqual([item.code for item in result.diagnostics], ['raw_html'])
+                    self.assertEqual([item.text for item in result.labels], ['Felix'])
+                    self.assertEqual(result.diagnostics, ())
+        result = learn('[<b>Felix</b>](:felix)')
+        self.assertEqual(result.labels, ())
+        self.assertEqual([item.code for item in result.diagnostics], ['raw_html'])
 
-    def test_markdown_enabled_html_disables_learning_even_for_paragraph_tags(self):
+    def test_markdown_enabled_html_supplies_no_names_even_for_paragraph_tags(self):
         for tag in ('div', 'p', 'section', 'blockquote'):
             for mode in ('1', 'span', 'block'):
                 text = f'<{tag} markdown="{mode}">\n[Felix](:felix)\n</{tag}>'
                 with self.subTest(tag=tag, mode=mode):
                     result = learn(text + '\n\n[Outside](:felix)')
-                    self.assertEqual(result.labels, ())
+                    self.assertEqual([item.text for item in result.labels], ['Outside'])
                     self.assertEqual([item.code for item in result.diagnostics], ['raw_html'])
 
     def test_html_fallback_retains_link_diagnostics_and_explicit_errors(self):

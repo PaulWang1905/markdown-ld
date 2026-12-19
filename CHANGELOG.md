@@ -3,13 +3,31 @@
 This project follows [Semantic Versioning](https://semver.org/). Versions before
 1.0 may change their public API between minor releases.
 
-## Unreleased
+## 0.1.0a2 (2026-12-19)
 
+Hosts that render with their own Markdown settings, such as Oxie, can now use
+markdown-ld for posts with nested lists and raw HTML.
+
+- **Added:** `render_statements`, `analyze_statements`, `prepare_catalog`,
+  `compile_references` and the lower-level HTML renderers take `tab_length`,
+  passed to every Python-Markdown converter. A host that converts with
+  `tab_length=2` passes 2, and nested lists indented by two spaces are read the
+  way it renders them. The default stays 4, and the portable Markdown profiles
+  always use 4.
+- **Changed:** raw HTML no longer puts a whole document in a links-only
+  fallback. Raw HTML blocks are left as written. A paragraph, list item, table
+  cell or heading with inline raw HTML states no facts and keeps its bare
+  references as written, with a `raw_html` diagnostic, and only links there
+  are skipped when learning display names. The rest of the document is
+  analyzed and rendered normally, including with `rdfa=True` and
+  `anchors=True`, which raw HTML anywhere used to refuse. A marked predicate or
+  an RDFa sentence beside inline raw HTML is still an error, and an invalid
+  name there is left as written instead of raising.
 - **Fixed:** with Python-Markdown older than 3.11, the compiler did not check
   the position of PyMdown Extensions' delimiter processor. An extension that
-  moved it out of the supported order was accepted instead of refused. On
-  Python 3.10, pip installs Markdown 3.10, so the CI job for that version
-  exercises this case.
+  moved it out of the supported order was accepted instead of refused.
+- **Docs:** an All modules page documents every module, and each page links
+  to its source for editing.
 
 ## 0.1.0a1 (2026-12-19)
 

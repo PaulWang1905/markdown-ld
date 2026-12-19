@@ -6,7 +6,8 @@ from typing import Iterable, Mapping, Optional, Tuple, Union
 from .labels import LabelCandidate, LabelKind
 from .namespaces import NamespaceMap
 from .python_markdown import LinkDiagnostic, _classes, _install_link_processors
-from .python_markdown_fences import convert_markdown
+from .python_markdown_fences import check_tab_length, convert_markdown
+from .python_markdown_bare import _container, _raw_html_containers
 
 
 @dataclass(frozen=True)
@@ -25,24 +26,28 @@ class MarkdownLinkLabels:
 def collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
                         language: Optional[str] = None,
                         extensions: Iterable[str] = (),
-                        extension_configs: Optional[Mapping[str, dict]] = None) -> MarkdownLinkLabels:
+                        extension_configs: Optional[Mapping[str, dict]] = None,
+                        tab_length: int = 4) -> MarkdownLinkLabels:
     '''Collect plain text/simple emphasis from validated semantic Markdown links.
 
     Supply original body text and the document's effective language. Missing
     language uses und. Candidate sources use parsed-link ordinals, not file
     offsets. Code, images, blockquotes, and richer inline markup supply no names.
-    Inline raw HTML or Markdown-enabled HTML disables learning for the document,
-    with a diagnostic; explicit invalid links still fail validation.
+    Links in a paragraph with inline raw HTML or inside Markdown-enabled HTML
+    supply no names, with a diagnostic; explicit invalid links still fail
+    validation.
     '''
     return _collect_link_labels(text, namespaces, source=source, language=language,
-                                extensions=extensions, extension_configs=extension_configs)
+                                extensions=extensions, extension_configs=extension_configs,
+                                tab_length=tab_length)
 
 
 def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
                          language: Optional[str] = None,
                          extensions: Iterable[str] = (),
                          extension_configs: Optional[Mapping[str, dict]] = None,
-                         allow_predicates: bool = False, allow_rdfa: bool = False) -> MarkdownLinkLabels:
+                         allow_predicates: bool = False, allow_rdfa: bool = False,
+                         tab_length: int = 4) -> MarkdownLinkLabels:
     '''Optionally skip predicate wording when preparing sentence-document labels.
 
     The caller validates document activation. This pass validates link roles and
@@ -64,14 +69,17 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
     from markdown.util import HTML_PLACEHOLDER_RE, STX, ETX
 
     converter = markdown.Markdown(extensions=[*extensions, 'attr_list'],
-                                  extension_configs=dict(extension_configs or {}))
+                                  extension_configs=dict(extension_configs or {}),
+                                  tab_length=check_tab_length(tab_length))
     # Match render_mentions even without PyMdown's additional escape support.
     converter.ESCAPED_CHARS = [*converter.ESCAPED_CHARS, ':']
     links = _install_link_processors(converter, namespaces, source,
                                      allow_predicates=allow_predicates, allow_rdfa=allow_rdfa)
     entities = {}
     labels = []
-    raw_html = False
+    html_placeholders = set()   # raw HTML tags, not character references
+    html_roots = set()          # elements built from HTML blocks with Markdown inside
+    skipped = False
 
     def check_predicate_roles(roles, final):
         if 'predicate' in roles and (
@@ -84,10 +92,9 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
 
     class TrackHtml(HtmlInlineProcessor):
         def handleMatch(self, match, data):
-            nonlocal raw_html
             result = super().handleMatch(match, data)
             if result[0] is not None:
-                raw_html = True
+                html_placeholders.add(result[0])
             return result
 
     class TrackEntities(HtmlInlineProcessor):
@@ -99,18 +106,29 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
 
     class TrackHtmlBlocks(MarkdownInHtmlProcessor):
         def run(self, parent, blocks):
-            nonlocal raw_html
+            before = len(parent)
             result = super().run(parent, blocks)
             if result:
-                raw_html = True
+                html_roots.update(list(parent)[before:])
             return result
 
     class CollectLabels(Treeprocessor):
         def run(self, root):
+            parents = {child: parent for parent in root.iter() for child in parent}
+            raw = _raw_html_containers(root, html_placeholders)
+
             def visit(node):
+                nonlocal skipped
+                if node in html_roots:
+                    # Authored HTML around Markdown supplies no names.
+                    skipped = skipped or any(child in links.mentions for child in node.iter())
+                    return
                 if node.tag in ('blockquote', 'code', 'pre', 'script', 'style'):
                     return
                 mention = links.mentions.get(node)
+                if mention is not None and _container(node, parents) in raw:
+                    skipped = True
+                    return
                 if mention is not None:
                     if 'predicate' in _classes(node):
                         return
@@ -148,7 +166,7 @@ def _collect_link_labels(text: str, namespaces: NamespaceMap, *, source: str,
     converter.treeprocessors.register(CollectLabels(converter), 'linked_data_labels', -2)
     convert_markdown(converter, text, source)
     diagnostics = tuple(links.diagnostics)
-    if raw_html:
-        return MarkdownLinkLabels((), (*diagnostics, LabelDiagnostic(
-            source, 'raw_html', 'raw HTML disables link-label learning for this document')))
+    if skipped:
+        diagnostics = (*diagnostics, LabelDiagnostic(
+            source, 'raw_html', 'links beside raw HTML supply no display names'))
     return MarkdownLinkLabels(tuple(labels), diagnostics)

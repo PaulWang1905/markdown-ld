@@ -365,15 +365,18 @@ class TestCompilerDiagnostics(CompilerTests):
         self.assertEqual(document.html, '<p>unknown:cat</p>')
 
     def test_html_fallbacks_keep_distinct_learning_and_rendering_diagnostics(self):
-        document = self.compile(enabled(body='<span>raw</span> :felix')).documents[0]
+        document = self.compile(enabled(body='<span>raw</span> :felix [cat](:felix)')).documents[0]
         self.assertEqual([type(item) for item in document.diagnostics], [LabelDiagnostic, BareDiagnostic])
         self.assertTrue(all(item.code == 'raw_html' for item in document.diagnostics))
-        self.assertEqual(document.mentions, ())
-        self.assertEqual(document.html, '<p><span>raw</span> :felix</p>')
+        self.assertEqual([item.kind for item in document.mentions], ['link'])
+        self.assertTrue(document.html.startswith('<p><span>raw</span> :felix <a href='))
+        clean = self.compile(enabled(body=':felix\n\n<span>raw</span>')).documents[0]
+        self.assertEqual([item.kind for item in clean.mentions], ['bare'])
+        self.assertEqual(clean.diagnostics, ())
 
     def test_markdown_html_learning_fallback_does_not_discard_metadata_labels(self):
         metadata = 'LinkedData: {version: 1, terms: {":felix": {labels: {en: Felix}}}}'
-        document = self.compile(enabled(body='<div markdown="1">\n:felix\n</div>',
+        document = self.compile(enabled(body='<div markdown="1">\n:felix [the cat](:felix)\n</div>',
                                          metadata=metadata)).documents[0]
         self.assertEqual(len(document.diagnostics), 1)
         self.assertIsInstance(document.diagnostics[0], LabelDiagnostic)

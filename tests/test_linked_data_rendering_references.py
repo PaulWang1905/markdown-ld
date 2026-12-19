@@ -46,8 +46,8 @@ class TestReferenceWideRendering(unittest.TestCase):
         self.assertEqual(result.mentions[2].label.sources, ('later.md:1:8',))
         self.assertEqual(result.labels[0].label.selection.text, 'Dr. Felix')
 
-    def test_raw_html_mentions_include_only_validated_links(self):
-        result = render(':felix and [cat](:felix)\n\n<span>raw</span>\n\n[garden](:garden)')
+    def test_raw_html_paragraph_mentions_include_only_validated_links(self):
+        result = render('<span>raw</span> :felix and [cat](:felix)\n\n[garden](:garden)')
         self.assertEqual([(item.ordinal, item.kind, item.spelling) for item in result.mentions],
                          [(1, 'link', ':felix'), (2, 'link', ':garden')])
         self.assertEqual((result.labels, result.reference_labels, result.assertions), ((), (), ()))
@@ -259,7 +259,7 @@ class TestReferenceDisplayIsolation(unittest.TestCase):
             (MARKED + ' Ask Dr. Lee.', StatementAnalysisError),
             ('[cat](missing:Cat){.entity}', MarkdownLinkError),
             ('# ' + MARKED, StatementAnalysisError),
-            (MARKED + '\n\n<span>raw</span>', SentenceProjectionError),
+            (MARKED + ' <span>raw</span>', StatementAnalysisError),
         )
         for suffix, error in failures:
             catalog = labels()
@@ -276,14 +276,13 @@ class TestReferenceDisplayIsolation(unittest.TestCase):
                 render('Notes about :felix\n\n' + BARE, metadata=header, labels=catalog)
             choose.assert_not_called()
 
-    def test_raw_html_fallback_never_selects_general_labels(self):
-        for html in ('<span>raw</span>', '<div>raw</div>', '<div markdown="1">\n:felix\n</div>'):
-            catalog = labels()
-            with self.subTest(html=html), patch.object(catalog, 'resolve', wraps=catalog.resolve) as choose:
-                result = render('Notes about :felix\n\n' + BARE + '\n\n' + html, labels=catalog)
-                choose.assert_not_called()
-                self.assertEqual((result.reference_labels, result.labels, result.assertions), ((), (), ()))
-                self.assertIn('Notes about :felix', result.html)
+    def test_raw_html_paragraph_never_selects_general_labels(self):
+        for html in ('<span>raw</span>', '<b>bold</b>'):
+            with self.subTest(html=html):
+                result = render('Notes about :felix ' + html + '\n\n' + BARE, labels=labels())
+                self.assertEqual(result.reference_labels, ())
+                self.assertEqual(len(result.assertions), 1)
+                self.assertIn('Notes about :felix ' + html, result.html)
                 self.assertEqual([item.code for item in result.diagnostics], ['raw_html'])
 
     def test_ordinary_documents_never_select_general_labels(self):

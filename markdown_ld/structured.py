@@ -40,7 +40,8 @@ _RDF_LABELS = {
 }
 
 
-def read_structured_body(document, metadata, *, extensions=(), extension_configs=None, references_only=False):
+def read_structured_body(document, metadata, *, extensions=(), extension_configs=None, references_only=False,
+                         tab_length=4):
     '''Consume marked Turtle blocks, keeping literal examples and their offsets intact.'''
     body = document.body
     if 'markdown-ld' not in body:
@@ -67,7 +68,8 @@ def read_structured_body(document, metadata, *, extensions=(), extension_configs
                   if token.type == 'fence' and token.info.strip().split()[:1] == ['markdown-ld']]
     if not candidates:
         return StructuredBody(body)
-    visible = visible_fences(body, candidates, offsets, extensions, extension_configs, source=document.source)
+    visible = visible_fences(body, candidates, offsets, extensions, extension_configs, source=document.source,
+                             tab_length=tab_length)
     # Items nested on one line end with the outermost of them.
     item_ends = {}
     for t in tokens:

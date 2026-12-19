@@ -346,11 +346,10 @@ class TestStatementRenderingFailures(unittest.TestCase):
                 self.assertEqual(result.assertions, ())
                 self.assertIn('href=":felix"', result.html)
 
-    def test_marked_raw_html_error_never_enters_links_only_fallback(self):
-        with patch('markdown_ld.rendering.render_link_mentions') as fallback:
-            with self.assertRaises(SentenceProjectionError):
-                render(MARKED + '\n\n<span>raw</span>')
-        fallback.assert_not_called()
+    def test_marked_predicate_beside_raw_html_is_analyzed_or_refused(self):
+        self.assertEqual(len(render(MARKED + '\n\n<span>raw</span>').assertions), 1)
+        with self.assertRaises(StatementAnalysisError):
+            render(MARKED + ' <span>raw</span>')
 
     def test_unsupported_authored_label_cannot_be_repaired_with_shared_display(self):
         result = render('[Dr. Felix](:felix) is in :garden.')
@@ -378,17 +377,20 @@ class TestStatementRenderingFailures(unittest.TestCase):
 
 
 class TestRenderingFallbacks(unittest.TestCase):
-    def test_raw_html_fallback_retains_original_bare_text_and_resolves_links(self):
+    def test_raw_html_leaves_other_paragraphs_analyzed(self):
         for html in ('<span>raw</span>', '<div>raw</div>', '<div markdown="1">\nraw\n</div>'):
             with self.subTest(html=html):
                 result = render(BARE + '\n\n[**cat**](:felix)\n\n' + html)
-                self.assertIn('<p>:felix is in :garden.</p>', result.html)
+                self.assertIn('<p><span>Felix</span> is in <span>the garden</span>.</p>', result.html)
                 self.assertIn('<a href="' + BASE + 'felix"><strong>cat</strong></a>', result.html)
-                self.assertNotIn('<span>Felix</span>', result.html)
-                self.assertEqual((result.assertions, result.labels), ((), ()))
-                self.assertEqual(result.diagnostics[-1].code, 'raw_html')
+                self.assertEqual(len(result.assertions), 1)
+                self.assertEqual(result.diagnostics, ())
+        result = render('<span>raw</span> ' + BARE)
+        self.assertIn('<p><span>raw</span> :felix is in :garden.</p>', result.html)
+        self.assertEqual((result.assertions, result.labels), ((), ()))
+        self.assertEqual({item.code for item in result.diagnostics}, {'raw_html'})
 
-    def test_raw_html_fallback_reparses_original_body_exactly_once(self):
+    def test_raw_html_body_is_converted_once(self):
         body = BARE + '\n\n<span>raw</span>'
         inputs = []
         original = markdown.Markdown.convert
@@ -399,20 +401,22 @@ class TestRenderingFallbacks(unittest.TestCase):
 
         with patch.object(markdown.Markdown, 'convert', capture):
             result = render(body)
-        self.assertEqual(inputs, [body, body])
-        self.assertEqual(result.analysis.projection.containers, ())
+        self.assertEqual(inputs, [body])
+        self.assertEqual(len(result.assertions), 1)
 
-    def test_raw_html_fallback_does_not_raise_deferred_bare_namespace_errors(self):
+    def test_bare_namespace_errors_beside_raw_html_stay_literal(self):
         header = 'LinkedData: {version: 1}'
-        result = render(':felix\n\n<span>raw</span>', metadata=header)
-        self.assertIn('<p>:felix</p>', result.html)
+        result = render('<span>raw</span> :felix', metadata=header)
+        self.assertIn('<p><span>raw</span> :felix</p>', result.html)
         self.assertEqual(result.diagnostics[-1].code, 'raw_html')
+        with self.assertRaises(MarkdownBareError):
+            render(':felix\n\n<span>raw</span>', metadata=header)
 
-    def test_raw_html_fallback_does_not_restore_meta_body_parsing(self):
+    def test_meta_extension_never_parses_a_body_with_raw_html(self):
         for extension in ('meta', 'markdown.extensions.meta', 'markdown.extensions.meta:MetaExtension'):
             with self.subTest(extension=extension):
-                result = render('animal:felix\n\n<span>raw</span>', extensions=[extension])
-                self.assertIn('<p>animal:felix</p>', result.html)
+                result = render('animal:felix <span>raw</span>', extensions=[extension])
+                self.assertIn('<p>animal:felix <span>raw</span></p>', result.html)
 
     def test_code_examples_and_protected_markup_are_preserved_beside_valid_statements(self):
         body = '```markdown\n' + MARKED + '\n```\n\n' + BARE

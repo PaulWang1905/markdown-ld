@@ -11,6 +11,7 @@ from .python_markdown import LinkDiagnostic
 from .python_markdown_labels import LabelDiagnostic, _collect_link_labels
 from .structured import StructuredBody, read_structured_body
 from .workspace import Workspace
+from .python_markdown_fences import check_tab_length
 
 
 CatalogDiagnostic = Union[PrefixOverride, LinkDiagnostic, LabelDiagnostic]
@@ -35,7 +36,8 @@ class PreparedCatalog:
 def prepare_catalog(documents: Iterable[DocumentInput], *,
                     workspace: Optional[Workspace] = None,
                     extensions: Iterable[str] = (),
-                    extension_configs: Optional[Mapping[str, dict]] = None) -> PreparedCatalog:
+                    extension_configs: Optional[Mapping[str, dict]] = None,
+                    tab_length: int = 4) -> PreparedCatalog:
     '''Collect labels from the complete included batch, without rendering output.
 
     Workspace labels, opted-in metadata and eligible authored entity links share
@@ -48,8 +50,10 @@ def prepare_catalog(documents: Iterable[DocumentInput], *,
     or promise that later rendering will succeed. The analyzer/renderer remains
     responsible for those checks. Collection errors return no partial result.
     Pass the returned catalog to render_statements with the same workspace and
-    Markdown profile. There is no batch rendering or publication in this step.
+    Markdown profile and tab_length. There is no batch rendering or publication
+    in this step.
     '''
+    tab_length = check_tab_length(tab_length)
     if workspace is not None and not isinstance(workspace, Workspace):
         raise TypeError('workspace must be a loaded Workspace or None')
     if isinstance(extensions, str):
@@ -82,12 +86,13 @@ def prepare_catalog(documents: Iterable[DocumentInput], *,
         diagnostics = ()
         structured = None
         if context is not None:
-            structured = read_structured_body(document, context, extensions=body_profile, extension_configs=configs)
+            structured = read_structured_body(document, context, extensions=body_profile, extension_configs=configs,
+                                              tab_length=tab_length)
             rdf_labels.extend(structured.labels)
             learned = _collect_link_labels(
                 structured.prose, context.namespaces, source=document.source, language=context.language,
                 extensions=body_profile, extension_configs=deepcopy(configs),
-                allow_predicates=context.sentence_mode is not None, allow_rdfa=True)
+                allow_predicates=context.sentence_mode is not None, allow_rdfa=True, tab_length=tab_length)
             candidates.extend(learned.labels)
             diagnostics = (*context.diagnostics, *learned.diagnostics)
         results.append(CatalogDocument(document, context, diagnostics, structured))

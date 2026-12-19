@@ -9,9 +9,9 @@ from .analysis import (
 from .collection import collect_labels
 from .compiler import DocumentInput
 from .labels import LabelCatalog, LabelChoice
-from .python_markdown import ReferenceMention, _classes, render_link_mentions
+from .python_markdown import ReferenceMention, _classes
 from .python_markdown_bare import BareDiagnostic, BareMention, _escape_label
-from .python_markdown_sentences import ProjectionDiagnostic, _convert_sentence_inputs
+from .python_markdown_sentences import _convert_sentence_inputs
 from .rdfa import html_attributes
 from .segmentation import InlinePosition
 from .sentence_labels import SentenceLabel, select_reference_label
@@ -19,7 +19,7 @@ from .sentences import SentenceReference
 from .statements import AssertionOccurrence
 from .structured import read_structured_body
 from .workspace import Workspace
-from .python_markdown_fences import convert_markdown
+from .python_markdown_fences import check_tab_length, convert_markdown
 
 
 class AnchorError(ValueError):
@@ -88,7 +88,7 @@ class RenderedStatements:
 def render_statements(document: DocumentInput, *, workspace: Optional[Workspace] = None,
                       labels: Optional[LabelCatalog] = None, extensions: Iterable[str] = (),
                       extension_configs: Optional[Mapping[str, dict]] = None, rdfa: bool = False,
-                      anchors: bool = False) -> RenderedStatements:
+                      anchors: bool = False, tab_length: int = 4) -> RenderedStatements:
     '''Analyze and render original Markdown using the same parsed reference nodes.
 
     Bare references in accepted statements receive controlled display labels.
@@ -104,18 +104,22 @@ def render_statements(document: DocumentInput, *, workspace: Optional[Workspace]
     labels are learned from the body or generated output. Fatal analysis errors
     return no HTML, even when earlier candidates were valid.
 
-    Ordinary documents use baseline Markdown. Raw HTML in an opted-in document
-    retains the analyzer's conservative fallback: no assertions or display
-    substitutions, with a links-only reparse of the original body. Marked errors
-    remain fatal. Set rdfa=True to wrap accepted prose claims in expanded RDFa.
-    Authored explicit spans always render their three declared RDFa attributes.
+    Ordinary documents use baseline Markdown. Raw HTML blocks stay as written. A
+    paragraph, list item, cell or heading with inline raw HTML states nothing and
+    keeps its bare references as written, with a diagnostic; the rest of the
+    document is analyzed normally. Marked errors remain fatal. Set rdfa=True to
+    wrap accepted prose claims in expanded RDFa. Authored explicit spans always
+    render their three declared RDFa attributes. Pass the host converter's
+    ``tab_length`` so nested lists and list code are read the way it renders them.
     '''
     return _render_statements(document, workspace=workspace, labels=labels, extensions=extensions,
-                              extension_configs=extension_configs, rdfa=rdfa, anchors=anchors)
+                              extension_configs=extension_configs, rdfa=rdfa, anchors=anchors,
+                              tab_length=check_tab_length(tab_length))
 
 
 def _render_statements(document, *, workspace=None, labels=None, extensions=(),
-                       extension_configs=None, catalog_checked=False, structured=None, rdfa=False, anchors=False):
+                       extension_configs=None, catalog_checked=False, structured=None, rdfa=False, anchors=False,
+                       tab_length=4):
     '''Render one document; ``catalog_checked`` trusts a validated batch catalogue.
 
     Only preferred labels can conflict, and no candidate outranks them, so a
@@ -131,11 +135,13 @@ def _render_statements(document, *, workspace=None, labels=None, extensions=(),
     from markdown.util import AtomicString
 
     if metadata is None:
-        html = convert_markdown(markdown.Markdown(extensions=profile, extension_configs=configs),
+        html = convert_markdown(markdown.Markdown(extensions=profile, extension_configs=configs,
+                                                  tab_length=tab_length),
                                 document.body, document.source)
         return RenderedStatements(html, StatementAnalysis(document.source, None, None))
     if structured is None:
-        structured = read_structured_body(document, metadata, extensions=profile, extension_configs=configs)
+        structured = read_structured_body(document, metadata, extensions=profile, extension_configs=configs,
+                                          tab_length=tab_length)
     if labels is None:
         labels = collect_labels([metadata], workspace=workspace, rdf_labels=structured.labels)
     elif not catalog_checked:
@@ -218,19 +224,7 @@ def _render_statements(document, *, workspace=None, labels=None, extensions=(),
 
     html, projection = _convert_sentence_inputs(
         structured.prose, metadata.namespaces, source=document.source, extensions=profile,
-        extension_configs=configs, on_project=apply_labels)
-    if any(isinstance(item, ProjectionDiagnostic) and item.code == 'raw_html'
-           for item in projection.diagnostics):
-        if rdfa or anchors:
-            raise ValueError(f'{document.source}: raw HTML prevents validated RDFa or anchor rendering')
-        body_profile = tuple(name for name in profile if name not in (
-            'meta', 'markdown.extensions.meta', 'markdown.extensions.meta:MetaExtension'))
-        fallback = render_link_mentions(structured.prose, metadata.namespaces, source=document.source,
-                                        extensions=body_profile, extension_configs=configs)
-        html = fallback.html
-        roles.extend('entity' for item in fallback.mentions)
-        mentions.extend(ReferenceMention(document.source, index, 'link', item.destination, item.iri)
-                        for index, item in enumerate(fallback.mentions, 1))
+        extension_configs=configs, on_project=apply_labels, tab_length=tab_length)
     return RenderedStatements(html, analysis, tuple(displays), tuple(reference_displays), tuple(mentions),
                               tuple(claim_references), tuple(roles), tuple(mention_ids), tuple(authored_ids))
 

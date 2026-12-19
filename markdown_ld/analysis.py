@@ -19,6 +19,7 @@ from .sentences import SentenceError, SentenceReference, match_sentence
 from .statements import AssertionOccurrence
 from .structured import read_structured_body
 from .workspace import Workspace
+from .python_markdown_fences import check_tab_length
 
 
 @dataclass(frozen=True)
@@ -79,7 +80,8 @@ class StatementAnalysisError(ValueError):
 
 def analyze_statements(document: DocumentInput, *, workspace: Optional[Workspace] = None,
                        extensions: Iterable[str] = (),
-                       extension_configs: Optional[Mapping[str, dict]] = None) -> StatementAnalysis:
+                       extension_configs: Optional[Mapping[str, dict]] = None,
+                       tab_length: int = 4) -> StatementAnalysis:
     '''Analyze original body text under its raw YAML metadata and optional workspace.
 
     A workspace alone never activates semantics. Opted-in documents still need
@@ -90,13 +92,17 @@ def analyze_statements(document: DocumentInput, *, workspace: Optional[Workspace
     failures and used ambiguous mappings raise before any result is returned.
     No HTML, complete mention catalogue, RDF serialization, or files are produced.
     Container ranges are projection coordinates, not original-file locations.
+    Pass the host converter's ``tab_length`` so nested lists are read alike.
     '''
+    tab_length = check_tab_length(tab_length)
     metadata, profile, configs = _prepare_analysis(document, workspace, extensions, extension_configs)
     if metadata is None:
         return StatementAnalysis(document.source, None, None)
-    structured = read_structured_body(document, metadata, extensions=profile, extension_configs=configs)
+    structured = read_structured_body(document, metadata, extensions=profile, extension_configs=configs,
+                                      tab_length=tab_length)
     projection = project_sentence_inputs(structured.prose, metadata.namespaces, source=document.source,
-                                         extensions=profile, extension_configs=configs)
+                                         extensions=profile, extension_configs=configs,
+                                         tab_length=tab_length)
     return _analyze_projection(document.source, metadata, projection, structured)
 
 

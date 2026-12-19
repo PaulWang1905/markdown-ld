@@ -13,7 +13,7 @@ from .rdfa import RdfaError, html_attributes, validate_wording
 from .segmentation import SegmentationError, segment_sentences
 from .statements import IriTriple
 from .sentences import ReferenceOrigin, SentencePart, SentenceReference, UnsupportedInline
-from .python_markdown_fences import convert_markdown
+from .python_markdown_fences import check_tab_length, convert_markdown
 
 
 # Words that usually deny an explicitly asserted RDFa clause. Contractions such
@@ -58,31 +58,32 @@ class SentenceProjectionError(ValueError):
 
 def project_sentence_inputs(text: str, namespaces: NamespaceMap, *, source: str,
                             extensions: Iterable[str] = (),
-                            extension_configs: Optional[Mapping[str, dict]] = None
-                            ) -> MarkdownSentenceInputs:
+                            extension_configs: Optional[Mapping[str, dict]] = None,
+                            tab_length: int = 4) -> MarkdownSentenceInputs:
     '''Project a body snapshot with authored wording and protected-node barriers.
 
     Metadata is already separate, so the standard meta extension is omitted.
     Names, not reusable extension instances, select fresh parser extensions.
     No catalogue labels, HTML output, file access, or assertions are produced.
-    Raw HTML disables the whole projection; marked predicates then fail rather
-    than disappear. Custom parser profiles require their own compatibility tests.
+    A container holding raw HTML is unsupported and states nothing; marked
+    predicates and RDFa there fail rather than disappear. Custom parser profiles
+    require their own compatibility tests.
     Reference origins preserve bare/link kind and token/decoded-destination
     spelling. They do not retain authored nodes or original Markdown offsets.
     '''
     _, projection = _convert_sentence_inputs(text, namespaces, source=source, extensions=extensions,
-                                             extension_configs=extension_configs)
+                                             extension_configs=extension_configs, tab_length=tab_length)
     return projection
 
 
 def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
-                             extension_configs=None, on_project=None):
+                             extension_configs=None, on_project=None, tab_length=4):
     '''Private hook with live projected references and all parser-recognized bare nodes.
 
     The caller validates the projection before editing either set of nodes.
     Bare nodes also include references inside emphasis and other containers not
     representable as statement slots. The final map contains every semantic
-    reference in tree order. Raw HTML supplies no editable nodes or references.
+    reference in tree order. Bare references beside raw HTML stay literal text.
     '''
     if not isinstance(text, str):
         raise TypeError('text must be a string snapshot')
@@ -101,14 +102,13 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
         'meta', 'markdown.extensions.meta', 'markdown.extensions.meta:MetaExtension'))
 
     import markdown
-    from markdown.extensions.md_in_html import HtmlBlockPreprocessor as ExtraHtmlBlocks
     from markdown.inlinepatterns import HtmlInlineProcessor
-    from markdown.preprocessors import HtmlBlockPreprocessor, Preprocessor
     from markdown.treeprocessors import Treeprocessor
     from markdown.util import HTML_PLACEHOLDER_RE, STX, ETX
 
     converter = markdown.Markdown(extensions=[*profile, 'attr_list'],
-                                  extension_configs=deepcopy(dict(extension_configs or {})))
+                                  extension_configs=deepcopy(dict(extension_configs or {})),
+                                  tab_length=check_tab_length(tab_length))
     links = _install_link_processors(converter, namespaces, source, allow_predicates=True, allow_rdfa=True)
     bare = _install_bare_processors(converter, namespaces, source, LabelCatalog(), None, None)
     explicit = []
@@ -120,18 +120,6 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
     mentions = {}
     projection = None
     represented_predicates = set()
-    raw_blocks = False
-    html_blocks = converter.preprocessors['html_block']
-    if type(html_blocks) not in (HtmlBlockPreprocessor, ExtraHtmlBlocks):
-        raise ValueError('unsupported Markdown HTML block processor for sentence projection')
-
-    class TrackBlocks(Preprocessor):
-        def run(self, lines):
-            nonlocal raw_blocks
-            before = len(self.md.htmlStash.rawHtmlBlocks)
-            result = html_blocks.run(lines)
-            raw_blocks = raw_blocks or len(self.md.htmlStash.rawHtmlBlocks) > before
-            return result
 
     class TrackEntities(HtmlInlineProcessor):
         def handleMatch(self, match, data):
@@ -193,20 +181,15 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
 
     def finish(root=None):
         nonlocal projection
-        if raw_blocks or bare.inline_html:
-            projection = MarkdownSentenceInputs((), (*links.diagnostics, ProjectionDiagnostic(
-                source, 'raw_html', 'raw HTML disables sentence projection for this document')))
-        else:
-            if bare.errors:
-                raise next(iter(bare.errors.values()))
-            projection = MarkdownSentenceInputs(tuple(containers), (
-                *links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics)),
-                *wording_diagnostics), tuple(explicit))
+        if bare.errors:
+            raise next(iter(bare.errors.values()))
+        # A container holding raw HTML keeps its placeholder as an unsupported
+        # part, so it states nothing; the rest of the document is analyzed.
+        projection = MarkdownSentenceInputs(tuple(containers), (
+            *links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics)),
+            *wording_diagnostics), tuple(explicit))
         if on_project is not None:
-            if raw_blocks or bare.inline_html:
-                on_project(projection, {}, {}, {}, (), root, decoded)
-            else:
-                on_project(projection, reference_nodes, bare.mentions, mentions, explicit_nodes, root, decoded)
+            on_project(projection, reference_nodes, bare.mentions, mentions, explicit_nodes, root, decoded)
 
     class ProjectContainers(Treeprocessor):
         def run(self, root):
@@ -235,14 +218,6 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                         raise SentenceProjectionError('predicate marker must belong to a semantic link',
                                                       source)
                     predicate_nodes.add(node)
-            if raw_blocks or bare.inline_html:
-                if links.rdfa:
-                    raise RdfaError(f'{source}: raw HTML prevents validation of RDFa sentences')
-                if predicate_nodes:
-                    raise SentenceProjectionError('raw HTML prevents validation of marked predicates',
-                                                  source)
-                finish()
-                return
 
             prose = {'p': None, 'td': 'table_cell', 'th': 'table_cell',
                      **{f'h{level}': 'heading' for level in range(1, 7)}}
@@ -274,6 +249,8 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
                             if (child.tail and not child.tail[0].isspace()) or (not child.tail and index + 1 < len(node)):
                                 raise RdfaError(f'{source}: missing RDFa sentence boundary')
                             wording = decoded(''.join(child.itertext()))
+                            if STX in wording or ETX in wording:
+                                raise RdfaError(f'{source}: raw HTML inside an RDFa sentence')
                             validate_wording(wording, source)
                             if _NEGATIONS.intersection(re.findall(r'[^\W\d_]+', wording.lower())):
                                 wording_diagnostics.append(ProjectionDiagnostic(source, 'rdfa_wording',
@@ -310,7 +287,6 @@ def _convert_sentence_inputs(text, namespaces, *, source, extensions=(),
         raise ValueError('unsupported Markdown entity processor for sentence projection')
     converter.inlinePatterns.register(
         TrackEntities(converter.inlinePatterns['entity'].pattern, converter), 'entity', 80)
-    converter.preprocessors.register(TrackBlocks(converter), 'html_block', 20)
     converter.treeprocessors.register(ProjectContainers(converter), 'sentence_inputs', -3)
     html = convert_markdown(converter, text, source)
     if projection is None:

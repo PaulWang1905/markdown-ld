@@ -84,5 +84,9 @@ Documents without `LinkedData` are never refused.
 
 - `render_statements` renders one document. Pass a catalogue from
   `prepare_catalog` for names declared elsewhere.
-- Raw HTML turns off automatic sentence and reference processing. RDFa and
-  anchors need analysable markup.
+- Raw HTML blocks are left as written. A paragraph, list item, table cell or
+  heading with inline raw HTML states no facts and keeps its bare references
+  as written, with a `raw_html` diagnostic. A marked predicate or an RDFa
+  sentence there is an error.
+- Pass `tab_length` when your converter does not use Python-Markdown's
+  default of 4, so nested lists are read the way they render.

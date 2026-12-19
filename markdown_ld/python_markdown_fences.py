@@ -11,6 +11,17 @@ class MarkdownFootnoteError(ValueError):
     '''Python-Markdown's footnotes extension cannot render this footnote layout.'''
 
 
+def check_tab_length(value):
+    '''Return a Python-Markdown tab length: the columns of one indentation level.
+
+    Hosts pass the value their own converter uses, so nested lists and code
+    blocks inside list items are read the way the host renders them.
+    '''
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError('tab_length must be a positive integer')
+    return value
+
+
 def convert_markdown(converter, text, source=None):
     '''Convert with Python-Markdown, reporting its footnote failure as invalid input.
 
@@ -32,7 +43,7 @@ def convert_markdown(converter, text, source=None):
                                     'unsupported; move it to the end of the document') from error
 
 
-def visible_fences(body, candidates, offsets, extensions, configs, *, source=None):
+def visible_fences(body, candidates, offsets, extensions, configs, *, source=None, tab_length=4):
     '''Confirm each CommonMark source range is prose in the caller's Markdown profile.'''
     import markdown
     from markdown.treeprocessors import Treeprocessor
@@ -85,7 +96,8 @@ def visible_fences(body, candidates, offsets, extensions, configs, *, source=Non
     profile = [name for name in extensions if name not in (
         'meta', 'markdown.extensions.meta', 'markdown.extensions.meta:MetaExtension')]
     # Extensions may keep or change their configuration; never share the caller's.
-    converter = markdown.Markdown(extensions=profile, extension_configs=deepcopy(configs) if configs else {})
+    converter = markdown.Markdown(extensions=profile, extension_configs=deepcopy(configs) if configs else {},
+                                  tab_length=tab_length)
     converter.treeprocessors.register(Inspect(converter), 'linked_data_fence_context', -20)
     convert_markdown(converter, ''.join(chunks), source)
     return visible
@@ -115,7 +127,7 @@ def install_fence_fallback(converter, source):
             visible = None
             if tokens and '<' in body:
                 offsets = [0, *(m.end() for m in re.finditer('\n', body)), len(body)]
-                visible = visible_fences(body, tokens, offsets, (), {})
+                visible = visible_fences(body, tokens, offsets, (), {}, tab_length=self.md.tab_length)
             result = []
             previous = 0
             for token in tokens:

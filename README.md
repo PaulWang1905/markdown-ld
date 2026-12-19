@@ -468,9 +468,16 @@ count both kinds of reference and are not source offsets.
   `rdf_terms.RdfTriple`, `RdfLiteral` and `BlankNode` are available for callers
   building RDF in Python. The original `statements.IriTriple` API retains its
   HTTP(S) validation.
-- Raw HTML disables automatic sentence and bare-reference processing in the
-  ordinary HTML renderer. Requesting validated RDFa or occurrence anchors
-  requires analyzable markup. The portable Markdown profile rejects raw HTML.
+- In the HTML renderer, raw HTML blocks stay exactly as written. A paragraph,
+  list item, table cell or heading that contains inline raw HTML states no
+  facts and keeps its bare references as written, with a `raw_html`
+  diagnostic; the rest of the document is processed normally, including RDFa
+  and anchors. A marked predicate or an RDFa sentence beside inline raw HTML
+  is an error rather than being dropped. The portable Markdown profiles
+  reject raw HTML.
+- The HTML APIs take `tab_length`, the columns of one indentation level, so a
+  host that converts with a non-default value (Oxie uses 2) has nested lists
+  read the way it renders them. The portable profiles always use 4.
 - Removing a `markdown-ld` fence keeps the surrounding lists, quotes and
   paragraphs as CommonMark reads them. The compiler checks this, and when a
   removal would merge or move neighbouring blocks, such as two lists the

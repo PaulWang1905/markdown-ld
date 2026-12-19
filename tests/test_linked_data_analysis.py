@@ -322,13 +322,15 @@ class TestAnalysisDiagnostics(unittest.TestCase):
         self.assertEqual(sum(isinstance(item, LinkDiagnostic) for item in result.diagnostics), 1)
         self.assertEqual(sum(isinstance(item, BareDiagnostic) for item in result.diagnostics), 1)
 
-    def test_raw_html_fallback_returns_no_assertions_and_keeps_its_diagnostic(self):
+    def test_raw_html_affects_only_its_own_container(self):
         for html in ('<span>raw</span>', '<div>raw</div>', '<div markdown="1">\ntext\n</div>'):
             with self.subTest(html=html):
                 result = analyze(BARE + '\n\n' + html)
-                self.assertEqual(result.assertions, ())
-                self.assertEqual(result.projection.containers, ())
-                self.assertEqual(result.diagnostics[-1].code, 'raw_html')
+                self.assertEqual([item.triple for item in result.assertions], [TRIPLE])
+                self.assertEqual(result.diagnostics, ())
+        result = analyze('<span>raw</span> ' + BARE)
+        self.assertEqual(result.assertions, ())
+        self.assertEqual({item.code for item in result.diagnostics}, {'raw_html'})
 
 
 class TestAnalysisFailures(unittest.TestCase):
@@ -408,12 +410,15 @@ class TestAnalysisFailures(unittest.TestCase):
             analyze(metadata=header)
 
     def test_projection_errors_cannot_be_downgraded_to_boundary_diagnostics(self):
-        for body in (MARKED + '\n\n<span>raw</span>',
-                     MARKED.replace('{.predicate}', '{.predicate class=ordinary}'),
+        for body in (MARKED.replace('{.predicate}', '{.predicate class=ordinary}'),
                      '[Felix](:felix){property="ont:locatedIn"} is in :garden.'):
             with self.subTest(body=body):
                 with self.assertRaises(SentenceProjectionError):
                     analyze(body)
+        # A marked predicate beside inline raw HTML is refused, never dropped.
+        with self.assertRaises(StatementAnalysisError):
+            analyze(MARKED + ' <span>raw</span>')
+        self.assertEqual(len(analyze(MARKED + '\n\n<span>raw</span>').assertions), 1)
 
 
 class TestAnalysisWorkspaceAndIsolation(unittest.TestCase):

@@ -189,7 +189,7 @@ class TestCatalogPreparation(unittest.TestCase):
         self.assertEqual(self.choice(batch).text, 'Felix')
 
     def test_collection_diagnostics_keep_source_and_order(self):
-        names = document(body='[Unknown](unknown:cat) <span>raw</span>',
+        names = document(body='[Unknown](unknown:cat) [Felix](:felix) <span>raw</span>',
                          metadata='LinkedData: {version: 1, prefixes: {"": "https://other.example/#"}}')
         diagnostics = self.prepare(names).documents[0].diagnostics
         self.assertEqual(tuple(type(item) for item in diagnostics),

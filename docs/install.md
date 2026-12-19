@@ -93,7 +93,7 @@ If those lines run without an error, Markdown-LD is ready. Continue with
 
 ## Pre-releases and pinning
 
-Version 0.1.0a1 is an alpha, and the API may change between pre-1.0 releases.
+Version 0.1.0a2 is an alpha, and the API may change between pre-1.0 releases.
 While only pre-releases exist, `pip install markdown-ld` installs the newest
 one. Once a stable version is published, pip installs that instead; add
 `--pre` to choose a newer pre-release.
@@ -102,7 +102,7 @@ Pin the exact version in applications so an update never changes your output
 unexpectedly:
 
 ```text title="requirements.txt"
-markdown-ld[rdf]==0.1.0a1
+markdown-ld[rdf]==0.1.0a2
 ```
 
 Read the [changelog](changelog.md) before you raise a pin.

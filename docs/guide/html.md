@@ -60,11 +60,26 @@ assert notes.analysis.assertions == ()
 
 ## Choose Markdown extensions
 
-Pass `extensions` and `extension_configs` as you would to Python-Markdown.
-Code, math, escapes, URLs, attributes and images keep their usual protection.
-Raw HTML turns off automatic sentence and reference processing in this
-renderer, and requesting RDFa or anchors for a document with raw HTML is an
-error.
+Pass `extensions` and `extension_configs` as you would to Python-Markdown, and
+`tab_length` if your converter uses a value other than the default 4. Code,
+math, escapes, URLs, attributes and images keep their usual protection.
+
+Raw HTML blocks are left exactly as written. A paragraph, list item, table
+cell or heading that contains inline raw HTML states no facts and keeps its
+bare references as written, because raw HTML such as `<code>` can make text
+literal; it adds a `raw_html` diagnostic. Everything else in the document is
+processed normally:
+
+```python
+body = '<div class="note">An aside.</div>\n\n:felix is in :garden.\n\nSee <b>also</b> :felix.'
+mixed = render_statements(DocumentInput('mixed.md', body, HEADER), workspace=workspace, rdfa=True)
+assert len(mixed.analysis.assertions) == 1
+assert 'See <b>also</b> :felix.' in mixed.html
+assert [item.code for item in mixed.diagnostics] == ['raw_html']
+```
+
+A marked predicate or an annotated sentence beside inline raw HTML is an
+error, so an explicit fact is never dropped silently.
 
 To show names that other documents declare, collect them for the whole batch
 with `prepare_catalog` and pass the catalogue as `labels`:

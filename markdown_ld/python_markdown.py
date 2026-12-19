@@ -7,9 +7,9 @@ from xml.etree.ElementTree import Element
 
 from .labels import LabelCatalog, LabelChoice
 from .rdfa import install_rdfa
-from .python_markdown_fences import convert_markdown, install_fence_fallback
+from .python_markdown_fences import check_tab_length, convert_markdown, install_fence_fallback
 from .namespaces import NamespaceError, NamespaceMap
-from .python_markdown_bare import BareDiagnostic, _install_bare_processors, _raw_html_diagnostic
+from .python_markdown_bare import BareDiagnostic, _install_bare_processors
 
 
 _SCHEME = re.compile(r'^([A-Za-z][A-Za-z0-9_.+-]*):')
@@ -125,7 +125,8 @@ def _resolve_link(original, destination, classes, namespaces, source, index, *,
 
 def render_link_mentions(text: str, namespaces: NamespaceMap, *, source: str,
                          extensions: Iterable[str] = (),
-                         extension_configs: Optional[Mapping[str, dict]] = None) -> MarkdownLinks:
+                         extension_configs: Optional[Mapping[str, dict]] = None,
+                         tab_length: int = 4) -> MarkdownLinks:
     '''Render labelled Markdown links and return mention records, without RDF.
 
     Callers explicitly select this prototype and supply their Markdown profile.
@@ -144,7 +145,8 @@ def render_link_mentions(text: str, namespaces: NamespaceMap, *, source: str,
     import markdown
 
     converter = markdown.Markdown(extensions=[*extensions, 'attr_list'],
-                                  extension_configs=dict(extension_configs or {}))
+                                  extension_configs=dict(extension_configs or {}),
+                                  tab_length=check_tab_length(tab_length))
     state = _install_link_processors(converter, namespaces, source)
     html = convert_markdown(converter, text, source)
     return MarkdownLinks(html, tuple(state.mentions.values()), tuple(state.diagnostics))
@@ -242,12 +244,14 @@ def render_mentions(text: str, namespaces: NamespaceMap, *, source: str,
                     language: Optional[str] = None,
                     workspace_language: Optional[str] = None,
                     extensions: Iterable[str] = (),
-                    extension_configs: Optional[Mapping[str, dict]] = None) -> MarkdownReferences:
+                    extension_configs: Optional[Mapping[str, dict]] = None,
+                    tab_length: int = 4) -> MarkdownReferences:
     '''Render bare and labelled references together from the same source snapshot.
 
     Bare references use the supplied catalogue; labelled links keep their wording.
-    Inline raw HTML disables bare processing for this document, with a diagnostic,
-    while labelled links remain validated and resolved. No triples are asserted.
+    Bare references in a paragraph with inline raw HTML stay as written, with a
+    diagnostic, while labelled links remain validated and resolved. No triples
+    are asserted.
     '''
     if not isinstance(text, str):
         raise TypeError('text must be a string snapshot')
@@ -265,7 +269,8 @@ def render_mentions(text: str, namespaces: NamespaceMap, *, source: str,
 
     profile = tuple(extensions)
     converter = markdown.Markdown(extensions=[*profile, 'attr_list'],
-                                  extension_configs=dict(extension_configs or {}))
+                                  extension_configs=dict(extension_configs or {}),
+                                  tab_length=check_tab_length(tab_length))
     links = _install_link_processors(converter, namespaces, source)
     bare = _install_bare_processors(converter, namespaces, source, labels,
                                     language, workspace_language)
@@ -285,15 +290,6 @@ def render_mentions(text: str, namespaces: NamespaceMap, *, source: str,
 
     converter.treeprocessors.register(CollectReferences(converter), 'reference_mentions', -3)
     html = convert_markdown(converter, text, source)
-    if bare.inline_html:
-        # Reparse the original snapshot with only link processing. Discard the
-        # first pass's records, diagnostics, and substitutions as one unit.
-        fallback = render_link_mentions(text, namespaces, source=source, extensions=profile,
-                                        extension_configs=extension_configs)
-        references = tuple(ReferenceMention(source, index, 'link', item.destination, item.iri)
-                           for index, item in enumerate(fallback.mentions, 1))
-        return MarkdownReferences(fallback.html, references,
-                                  (*fallback.diagnostics, _raw_html_diagnostic(source)))
     if bare.errors:
         raise next(iter(bare.errors.values()))
     diagnostics = (*links.diagnostics, *(bare.diagnostics[key] for key in sorted(bare.diagnostics)))

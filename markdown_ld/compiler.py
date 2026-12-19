@@ -12,7 +12,7 @@ from .python_markdown_bare import BareDiagnostic
 from .python_markdown_labels import LabelDiagnostic, collect_link_labels
 from .structured import read_structured_body
 from .workspace import Workspace
-from .python_markdown_fences import convert_markdown
+from .python_markdown_fences import check_tab_length, convert_markdown
 
 
 DocumentDiagnostic = Union[PrefixOverride, LinkDiagnostic, BareDiagnostic, LabelDiagnostic]
@@ -68,7 +68,8 @@ class ReferenceCompilation:
 def compile_references(documents: Iterable[DocumentInput], *,
                        workspace: Optional[Workspace] = None,
                        extensions: Iterable[str] = (),
-                       extension_configs: Optional[Mapping[str, dict]] = None) -> ReferenceCompilation:
+                       extension_configs: Optional[Mapping[str, dict]] = None,
+                       tab_length: int = 4) -> ReferenceCompilation:
     '''Load metadata, learn names, validate one catalogue, then render a whole batch.
 
     Only supplied documents participate; order is preserved in the returned tuple.
@@ -82,7 +83,9 @@ def compile_references(documents: Iterable[DocumentInput], *,
     Enabled sentence modes raise: this entry point compiles references, not RDF
     statements. Other reserved statement syntax is not a supported input dialect.
     An exception returns no partial batch, including failures during rendering.
+    Pass the host converter's ``tab_length`` so nested lists are read alike.
     '''
+    tab_length = check_tab_length(tab_length)
     if workspace is not None and not isinstance(workspace, Workspace):
         raise TypeError('workspace must be a loaded Workspace or None')
     if isinstance(extensions, str):
@@ -119,10 +122,11 @@ def compile_references(documents: Iterable[DocumentInput], *,
     for document, context in zip(snapshots, contexts):
         analysis = None
         if context is not None:
-            read_structured_body(document, context, extensions=body_profile, extension_configs=configs, references_only=True)
+            read_structured_body(document, context, extensions=body_profile, extension_configs=configs,
+                                 references_only=True, tab_length=tab_length)
             analysis = collect_link_labels(
                 document.body, context.namespaces, source=document.source, language=context.language,
-                extensions=body_profile, extension_configs=deepcopy(configs))
+                extensions=body_profile, extension_configs=deepcopy(configs), tab_length=tab_length)
             candidates.extend(analysis.labels)
         analyses.append(analysis)
     catalog = collect_labels(contexts, workspace=workspace, occurrence_labels=candidates)
@@ -131,14 +135,15 @@ def compile_references(documents: Iterable[DocumentInput], *,
     for document, context, analysis in zip(snapshots, contexts, analyses):
         if context is None:
             import markdown
-            html = convert_markdown(markdown.Markdown(extensions=profile, extension_configs=deepcopy(configs)),
+            html = convert_markdown(markdown.Markdown(extensions=profile, extension_configs=deepcopy(configs),
+                                                      tab_length=tab_length),
                                     document.body, document.source)
             results.append(CompiledDocument(document.source, None, html))
         else:
             rendered = render_mentions(
                 document.body, context.namespaces, source=document.source, labels=catalog,
                 language=context.language, workspace_language=context.workspace_language,
-                extensions=body_profile, extension_configs=deepcopy(configs))
+                extensions=body_profile, extension_configs=deepcopy(configs), tab_length=tab_length)
             # Link diagnostics can occur in both passes. Keep the first identical
             # record; learning and rendering fallback diagnostics remain distinct.
             diagnostics = tuple(dict.fromkeys((*context.diagnostics, *analysis.diagnostics,

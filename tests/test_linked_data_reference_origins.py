@@ -206,9 +206,13 @@ class TestProjectedReferenceOrigins(unittest.TestCase):
                 self.assertTrue(any(isinstance(part, UnsupportedInline)
                                     for container in projection.containers for part in container.parts))
 
-    def test_raw_html_fallback_discards_origin_records_with_the_projection(self):
-        result = project(':felix [cat](:felix)\n\n<span>raw</span>')
-        self.assertEqual(result.containers, ())
+    def test_raw_html_paragraph_has_no_bare_origin_records(self):
+        result = project(':felix [cat](:felix)\n\n<span>raw</span> :felix [cat](:felix)')
+        first, second = result.containers
+        self.assertEqual([part.origin.kind for part in first.parts if isinstance(part, SentenceReference)],
+                         ['bare', 'link'])
+        self.assertEqual([part.origin.kind for part in second.parts if isinstance(part, SentenceReference)],
+                         ['link'])
         self.assertEqual(result.diagnostics[-1].code, 'raw_html')
 
     def test_generated_bare_span_text_never_supplies_reference_origin(self):
