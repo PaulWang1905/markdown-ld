@@ -8,14 +8,15 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # GitHub's Ubuntu 26.04 image has no Python 3.9 build; 24.04 does.
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true
@@ -44,15 +45,15 @@ jobs:
   turtle-conformance:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check out the pinned W3C RDF 1.1 Turtle tests
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: w3c/rdf-tests
           ref: 5a757a566e106f930935714f77ed818a96070d16
           path: rdf-tests
           sparse-checkout: rdf/rdf11/rdf-turtle
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install standalone package and test dependencies
@@ -65,8 +66,8 @@ jobs:
   distribution:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Build the sdist and its wheel

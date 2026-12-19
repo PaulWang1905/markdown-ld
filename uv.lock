@@ -221,8 +221,8 @@ requires-dist = [
     { name = "markdown", specifier = ">=3.6" },
     { name = "markdown-it-py", specifier = ">=3,<5" },
     { name = "pygments", marker = "extra == 'test'", specifier = ">=2.17" },
-    { name = "pymdown-extensions", marker = "extra == 'markdown'", specifier = ">=10.0" },
-    { name = "pymdown-extensions", marker = "extra == 'test'", specifier = ">=10.0" },
+    { name = "pymdown-extensions", marker = "extra == 'markdown'", specifier = ">=10.0,<14" },
+    { name = "pymdown-extensions", marker = "extra == 'test'", specifier = ">=10.0,<14" },
     { name = "pyoxigraph", marker = "extra == 'rdf'", specifier = ">=0.4.11,<0.5" },
     { name = "pyoxigraph", marker = "extra == 'shacl'", specifier = ">=0.4.11,<0.5" },
     { name = "pyoxigraph", marker = "extra == 'test'", specifier = ">=0.4.11,<0.5" },
@@ -237,7 +237,7 @@ provides-extras = ["markdown", "rdf", "shacl", "test"]
 [package.metadata.requires-dev]
 dev = [
     { name = "pygments", specifier = ">=2.17" },
-    { name = "pymdown-extensions", specifier = ">=10.0" },
+    { name = "pymdown-extensions", specifier = ">=10.0,<14" },
     { name = "pyoxigraph", specifier = ">=0.4.11,<0.5" },
     { name = "pyshacl", specifier = ">=0.30.1,<0.31" },
     { name = "rdflib", specifier = ">=7.1,<8" },
