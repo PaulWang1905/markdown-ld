@@ -3,7 +3,7 @@
 This project follows [Semantic Versioning](https://semver.org/). Versions before
 1.0 may change their public API between minor releases.
 
-## 0.1.0a1 (unreleased)
+## 0.1.0a1 (2026-12-19)
 
 The first public alpha, licensed under the GNU General Public License,
 version 3 or later. Install it with `pip install markdown-ld` and import
