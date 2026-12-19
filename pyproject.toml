@@ -41,6 +41,12 @@ test = ["pymdown-extensions>=10.0", "Pygments>=2.17", "pyoxigraph>=0.4.11,<0.5",
 [dependency-groups]
 # Match the test extra so plain `uv sync` prepares a development environment.
 dev = ["pymdown-extensions>=10.0", "Pygments>=2.17", "pyoxigraph>=0.4.11,<0.5", "rdflib>=7.1,<8", "pyshacl>=0.30.1,<0.31"]
+# The documentation site: `uv sync --group docs`, then `zensical serve`. Its
+# tools need Python 3.11 or newer; the library itself supports 3.9.
+docs = [
+    "zensical>=0.1.7; python_version >= '3.11'",
+    "mkdocstrings-python>=2.0.11; python_version >= '3.11'",
+]
 
 [tool.setuptools]
 packages = ["markdown_ld"]

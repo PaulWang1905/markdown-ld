@@ -18,3 +18,4 @@ dist/
 !/examples/markdown_pipeline/garden-rdf/
 
 dev_notes/
+site/

@@ -1,0 +1,47 @@
+name: Documentation
+
+# Builds the site on every change and publishes main to GitHub Pages. Before
+# the first deployment, set Settings > Pages > Source to "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install the locked documentation tools
+        run: |
+          python -m pip install uv
+          uv sync --locked --group docs
+      - name: Run the examples in the documentation
+        run: .venv/bin/python -m unittest tests.test_docs_examples -v
+      - name: Build the site, failing on warnings
+        run: .venv/bin/zensical build --strict --clean
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

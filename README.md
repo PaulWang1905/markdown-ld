@@ -491,6 +491,10 @@ uv sync --locked
 The development environment includes all three extras. To use pip instead,
 run `python -m pip install -e '.[test]'`.
 
+The user guide in `docs/` is built with Zensical. Preview it with
+`uv sync --group docs` and `.venv/bin/zensical serve`; its examples run as
+part of the test suite.
+
 The repository and source distribution include two example collections and
 their runner. Run the basic collection with
 `.venv/bin/python examples/markdown_pipeline/run.py`. It writes prepared
