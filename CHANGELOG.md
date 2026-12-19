@@ -3,6 +3,14 @@
 This project follows [Semantic Versioning](https://semver.org/). Versions before
 1.0 may change their public API between minor releases.
 
+## Unreleased
+
+- **Fixed:** with Python-Markdown older than 3.11, the compiler did not check
+  the position of PyMdown Extensions' delimiter processor. An extension that
+  moved it out of the supported order was accepted instead of refused. On
+  Python 3.10, pip installs Markdown 3.10, so the CI job for that version
+  exercises this case.
+
 ## 0.1.0a1 (2026-12-19)
 
 The first public alpha, licensed under the GNU General Public License,

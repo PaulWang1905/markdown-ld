@@ -222,6 +222,9 @@ def _install_bare_processors(converter, namespaces, source, labels, language, wo
     # Newer PyMdown can add a second delimiter processor for its inline syntax.
     if type(patterns['em_strong']) is getattr(inlinepatterns, 'DelimiterProcessor', None):
         emphasis = ('em_strong',) + tuple(name for name in ('em_strong2', 'delimiter') if name in patterns)
+    elif 'delimiter' in patterns:
+        # PyMdown also adds its delimiter processor alongside legacy emphasis.
+        emphasis += ('delimiter',)
     if (any(patterns.get_index_for_name(name) >= early for name in protected if name in patterns)
             or any(not early < patterns.get_index_for_name(name) < late
                    for name in emphasis)):

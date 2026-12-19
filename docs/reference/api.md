@@ -1,7 +1,8 @@
 # API reference
 
-Generated from the docstrings in the `markdown_ld` package. The modules are
-grouped by task. Names that start with an underscore are internal.
+Generated from the docstrings in the `markdown_ld` package, with the main
+entry points grouped by task. Names that start with an underscore are
+internal. Every module is documented on [All modules](all-modules.md).
 
 ## Compile Markdown
 

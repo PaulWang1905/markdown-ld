@@ -11,6 +11,9 @@ site_name = "Markdown-LD"
 site_description = "Explicit linked-data references and controlled statements in Markdown"
 site_author = "Puyu Wang"
 copyright = "Licensed under the GNU GPL, version 3 or later."
+site_url = "https://puyuwang.org/markdown-ld/"
+repo_url = "https://github.com/PaulWang1905/markdown-ld"
+edit_uri = "edit/main/docs/"
 docs_dir = "docs"
 site_dir = "site"
 
@@ -29,6 +32,7 @@ nav = [
     "reference/configuration.md",
     "reference/limits.md",
     "reference/api.md",
+    "reference/all-modules.md",
   ] },
   { "Changelog" = "changelog.md" },
   { "License" = "license.md" },
@@ -38,6 +42,7 @@ nav = [
 [project.theme]
 language = "en"
 features = [
+  "content.action.edit",
   "content.code.copy",
   "content.code.select",
   "content.tabs.link",
